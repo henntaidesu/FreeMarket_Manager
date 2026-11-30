@@ -15,17 +15,29 @@
               value-format="x"
             />
           </div>
+          <div class="search-field">
+            <span class="search-label">{{ t('system.settlementFeeRate') }}</span>
+            <el-input-number
+              v-model="feeRate"
+              :min="0"
+              :max="100"
+              :precision="0"
+              :step="1"
+              :controls="false"
+            />
+            <span class="search-suffix">%</span>
+          </div>
           <!-- 汇率是换算参数，不是统计结果，所以放在筛选栏里 -->
           <div class="search-field">
             <span class="search-label">{{ t('system.settlementRateCny') }}</span>
             <el-input-number
-              v-model="exchangeRate"
+              v-model="rateInput"
               :min="0"
               :precision="4"
               :step="0.1"
               :controls="false"
             />
-            <span class="search-suffix">{{ t('system.settlementRateJpyUnit') }}</span>
+            <span class="search-suffix">{{ t('system.settlementCnyUnit') }}</span>
             <el-button
               size="small"
               type="primary"
@@ -44,84 +56,136 @@
 
     <el-card shadow="never" class="stats-card">
       <div class="stat-grid">
+        <!-- 各项均为参与分账的归属人合计，与下方卡片对得上 -->
         <div class="stat-card" style="border-top-color: #409eff">
           <div class="stat-info">
-            <div class="stat-value">JP¥{{ formatYen(overall.net_income) }}</div>
-            <div class="stat-label">{{ t('system.settlementOverallNet') }}</div>
-          </div>
-        </div>
-        <div class="stat-card" style="border-top-color: #409eff">
-          <div class="stat-info">
-            <div class="stat-value">JP¥{{ formatYen(assignedNet) }}</div>
-            <div class="stat-label">{{ t('system.settlementAssignedNet') }}</div>
-          </div>
-        </div>
-        <div class="stat-card" v-if="unassignedNet !== 0" style="border-top-color: #e6a23c">
-          <div class="stat-info">
-            <div class="stat-value is-warning">JP¥{{ formatYen(unassignedNet) }}</div>
-            <div class="stat-label">{{ t('system.settlementUnassignedNet') }}</div>
+            <div class="stat-value">JP¥{{ formatYen(totals.sum_amount) }}</div>
+            <div class="stat-label">{{ t('system.settlementAmount') }}</div>
           </div>
         </div>
         <div class="stat-card" style="border-top-color: #909399">
           <div class="stat-info">
-            <div class="stat-value">JP¥{{ formatYen(totals.final_amount) }}</div>
-            <div class="stat-sub is-muted">{{ t('system.settlementSettleFee', { rate: feePercent }) }} -JP¥{{ formatYen(totals.settlement_fee) }}</div>
-            <div class="stat-label">{{ t('system.settlementTotalFinal') }}</div>
+            <div class="stat-value">JP¥{{ formatYen(totals.sum_service_fee) }}</div>
+            <div class="stat-label">{{ t('system.settlementServiceFee') }}</div>
+          </div>
+        </div>
+        <div class="stat-card" style="border-top-color: #909399">
+          <div class="stat-info">
+            <div class="stat-value">JP¥{{ formatYen(totals.sum_shipping_fee) }}</div>
+            <div class="stat-label">{{ t('system.settlementShippingFee') }}</div>
+          </div>
+        </div>
+        <div class="stat-card" style="border-top-color: #909399">
+          <div class="stat-info">
+            <div class="stat-value">JP¥{{ formatYen(totals.packaging) }}</div>
+            <div class="stat-label">{{ t('system.settlementPackaging') }}</div>
+          </div>
+        </div>
+        <div class="stat-card" style="border-top-color: #909399">
+          <div class="stat-info">
+            <div class="stat-value">JP¥{{ formatYen(consumableTotalJpy) }}</div>
+            <div class="stat-label">{{ t('system.settlementConsumableTable') }}</div>
+          </div>
+        </div>
+        <div class="stat-card" style="border-top-color: #909399">
+          <div class="stat-info">
+            <div class="stat-value">JP¥{{ formatYen(pendingTotalJpy) }}</div>
+            <div class="stat-label">{{ t('system.settlementPendingTable') }}</div>
+          </div>
+        </div>
+        <!-- 净利润 = 销售额 − 手续费 − 运费 − 包材 − 结算固定费 − 待结算物品（即各人应结之和） -->
+        <div class="stat-card" style="border-top-color: #409eff">
+          <div class="stat-info">
+            <div class="stat-value" :class="{ 'is-warning': totals.final_amount < 0 }">JP¥{{ formatYen(totals.final_amount) }}</div>
+            <div class="stat-label">{{ t('system.settlementNetProfit') }}</div>
+          </div>
+        </div>
+        <div class="stat-card" style="border-top-color: #e6a23c">
+          <div class="stat-info">
+            <div class="stat-value">JP¥{{ formatYen(totals.settlement_fee) }}</div>
+            <div class="stat-label">{{ t('system.settlementSettleFee', { rate: feeRate }) }}</div>
           </div>
         </div>
         <div class="stat-card" style="border-top-color: #67c23a">
           <div class="stat-info">
             <div class="stat-value is-primary">JP¥{{ formatYen(totals.payout_amount) }}</div>
-            <div class="stat-sub" v-if="hasRate">≈ CN¥{{ formatCny(totals.payout_amount_cny) }}</div>
             <div class="stat-label">{{ t('system.settlementPayoutTotal') }}</div>
           </div>
         </div>
+        <div class="stat-card" style="border-top-color: #67c23a">
+          <div class="stat-info">
+            <div class="stat-value is-primary">{{ hasRate ? `CN¥${formatCny(totals.payout_amount_cny)}` : '-' }}</div>
+            <div class="stat-label">{{ t('system.settlementPayoutTotal') }}({{ t('system.settlementCnyUnit') }})</div>
+          </div>
+        </div>
       </div>
-      <div class="stats-hint" v-if="unassignedNet !== 0">{{ t('system.settlementUnassignedHint') }}</div>
     </el-card>
 
     <div class="cost-grid">
       <el-card shadow="never" class="cost-card">
         <div class="panel-head">
           <span class="panel-title">{{ t('system.settlementConsumableTable') }}</span>
-          <span class="panel-tip">{{ t('system.settlementConsumableTableTip') }}</span>
-          <el-button v-if="$can('system/settlement:save')" size="small" type="primary" plain @click="addConsumable">{{ t('system.settlementRowAdd') }}</el-button>
         </div>
-        <el-table :data="consumables" size="small" class="cost-table">
+        <div v-if="$can('system/settlement:fixed_fee')" class="pending-form">
+          <el-input
+            v-model="fixedForm.name"
+            size="small"
+            class="pending-name"
+            @keyup.enter="addFixedFee"
+          />
+          <el-input-number
+            v-model="fixedForm.quantity"
+            :min="0"
+            :precision="0"
+            :controls="false"
+            size="small"
+            class="pending-num"
+          />
+          <el-input-number
+            v-model="fixedForm.unit_price"
+            :min="0"
+            :precision="fixedForm.currency === 'CNY' ? 2 : 0"
+            :controls="false"
+            size="small"
+            class="pending-num"
+          />
+          <el-select
+            v-model="fixedForm.currency"
+            size="small"
+            class="pending-currency"
+            @change="onCurrencyChange(fixedForm)"
+          >
+            <el-option :label="t('system.settlementRateJpyUnit')" value="JPY" />
+            <el-option :label="t('system.settlementCnyUnit')" value="CNY" />
+          </el-select>
+          <el-button type="primary" size="small" :loading="fixedAdding" @click="addFixedFee">
+            {{ t('system.settlementRowAdd') }}
+          </el-button>
+        </div>
+        <el-table :data="fixedFees" size="small" class="cost-table">
           <el-table-column :label="t('system.settlementConsumableName')" min-width="130">
-            <template #default="{ row }">
-              <span v-if="row.fixed" class="fixed-name">{{ displayName(row) }}</span>
-              <el-input v-else v-model="row.name" size="small" />
-            </template>
+            <template #default="{ row }">{{ row.name }}</template>
           </el-table-column>
           <el-table-column :label="t('common.quantity')" width="92" align="right">
-            <template #default="{ row }">
-              <el-input-number v-model="row.quantity" :min="0" :precision="0" :controls="false" size="small" />
-            </template>
+            <template #default="{ row }"><span class="num">{{ row.quantity }}</span></template>
           </el-table-column>
           <el-table-column :label="t('system.settlementUnitPrice')" width="108" align="right">
-            <template #default="{ row }">
-              <el-input-number v-model="row.unit_price" :min="0" :precision="row.currency === 'CNY' ? 2 : 0" :controls="false" size="small" />
-            </template>
+            <template #default="{ row }"><span class="num">{{ row.unit_price }}</span></template>
           </el-table-column>
           <el-table-column :label="t('system.settlementCurrency')" width="104">
-            <template #default="{ row }">
-              <el-select v-model="row.currency" size="small" class="currency-select" @change="onCurrencyChange(row)">
-                <el-option :label="t('system.settlementRateJpyUnit')" value="JPY" />
-                <el-option :label="t('system.settlementCnyUnit')" value="CNY" />
-              </el-select>
-            </template>
+            <template #default="{ row }">{{ currencyLabel(row.currency) }}</template>
           </el-table-column>
           <el-table-column :label="t('system.settlementSubtotal')" min-width="170" align="right">
             <template #default="{ row }"><span class="num">{{ rowSubtotalText(row) }}</span></template>
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="60" align="center">
-            <template #default="{ row, $index }">
-              <el-button v-if="!row.fixed" size="small" type="danger" link @click="removeConsumable($index)">{{ t('common.delete') }}</el-button>
+            <template #default="{ row }">
+              <el-button v-if="$can('system/settlement:fixed_fee')" size="small" type="danger" link @click="removeFixedFee(row)">{{ t('common.delete') }}</el-button>
             </template>
           </el-table-column>
+          <template #empty>{{ t('system.settlementFixedFeeEmpty') }}</template>
         </el-table>
-        <div class="panel-foot">
+        <div class="panel-foot" v-if="fixedFees.length">
           <span>{{ t('system.settlementConsumableTotalLabel') }}</span>
           <strong>JP¥{{ formatYen(consumableTotalJpy) }}</strong>
         </div>
@@ -130,7 +194,6 @@
       <el-card shadow="never" class="cost-card">
         <div class="panel-head">
           <span class="panel-title">{{ t('system.settlementPendingTable') }}</span>
-          <span class="panel-tip">{{ t('system.settlementPendingTableTip') }}</span>
         </div>
         <div class="pending-form">
           <el-input
@@ -257,7 +320,7 @@
             <span class="stat-val" :class="{ warn: Number(row.final_amount) < 0 }">JP¥{{ formatYen(row.final_amount) }}</span>
           </div>
           <div class="stat-line">
-            <span class="stat-label">{{ t('system.settlementSettleFee', { rate: feePercent }) }}</span>
+            <span class="stat-label">{{ t('system.settlementSettleFee', { rate: feeRate }) }}</span>
             <span class="stat-val minus">-JP¥{{ formatYen(row.settlement_fee) }}</span>
           </div>
         </div>
@@ -331,7 +394,7 @@
           </span>
           <span class="detail-meta-item">
             <span class="detail-meta-label">{{ t('system.settlementRate') }}</span>
-            <span class="num">{{ detailRecord.exchange_rate ? `1 : ${detailRecord.exchange_rate}` : '-' }}</span>
+            <span class="num">{{ detailRecord.exchange_rate ? `${t('system.settlementRateCny')} ${formatRate100(detailRecord.exchange_rate)} ${t('system.settlementCnyUnit')}` : '-' }}</span>
           </span>
           <span class="detail-meta-item">
             <span class="detail-meta-label">{{ t('system.settlementRecordOperator') }}</span>
@@ -363,7 +426,7 @@
           <div class="stat-tile">
             <div class="stat-tile-label">{{ t('system.settlementTotalFinal') }}</div>
             <div class="stat-tile-value">JP¥{{ formatYen(detailRecord.final_total) }}</div>
-            <div class="stat-tile-sub muted">{{ t('system.settlementSettleFee', { rate: feePercent }) }} -JP¥{{ formatYen(detailPayout.fee) }}</div>
+            <div class="stat-tile-sub muted">{{ t('system.settlementSettleFee', { rate: detailFeePercent }) }} -JP¥{{ formatYen(detailPayout.fee) }}</div>
           </div>
           <div class="stat-tile is-primary">
             <div class="stat-tile-label">{{ t('system.settlementPayoutTotal') }}</div>
@@ -515,20 +578,20 @@
             <el-table-column :label="t('system.settlementFinalAmount')" min-width="90" align="right">
               <template #default="{ row }"><span class="num">JP¥{{ formatYen(row.final_amount) }}</span></template>
             </el-table-column>
-            <el-table-column :label="t('system.settlementSettleFee', { rate: feePercent })" min-width="86" align="right">
+            <el-table-column :label="t('system.settlementSettleFee', { rate: detailFeePercent })" min-width="86" align="right">
               <template #default="{ row }">
-                <span class="num minus">-JP¥{{ formatYen(payoutOf(row, detailRecord.exchange_rate).fee) }}</span>
+                <span class="num minus">-JP¥{{ formatYen(detailPayoutOf(row).fee) }}</span>
               </template>
             </el-table-column>
             <el-table-column :label="t('system.settlementPayout')" min-width="90" align="right">
               <template #default="{ row }">
-                <span class="num final">JP¥{{ formatYen(payoutOf(row, detailRecord.exchange_rate).payout) }}</span>
+                <span class="num final">JP¥{{ formatYen(detailPayoutOf(row).payout) }}</span>
               </template>
             </el-table-column>
             <el-table-column :label="t('system.settlementCnyUnit')" min-width="90" align="right">
               <template #default="{ row }">
-                <span class="num final-cny" v-if="payoutOf(row, detailRecord.exchange_rate).cny != null">
-                  CN¥{{ formatCny(payoutOf(row, detailRecord.exchange_rate).cny) }}
+                <span class="num final-cny" v-if="detailPayoutOf(row).cny != null">
+                  CN¥{{ formatCny(detailPayoutOf(row).cny) }}
                 </span>
                 <span v-else>-</span>
               </template>

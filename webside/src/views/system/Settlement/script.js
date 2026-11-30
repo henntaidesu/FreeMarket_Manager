@@ -44,20 +44,26 @@ function tableTotalJpyAt(list, rate) {
   return Math.round((list || []).reduce((a, r) => a + rowJpyAt(r, rate), 0))
 }
 
-/** 结算手续费费率：应结金额的 10%，实付 = 应结 − 手续费。 */
-const SETTLEMENT_FEE_RATE = 0.1
+/** 结算手续费率（%）默认值：费率可调之前一律按应结的 10% 收，旧记录也按它推算。 */
+const DEFAULT_FEE_PERCENT = 10
+
+/** 结算记录当时用的手续费率（%）；费率可调之前保存的记录没有这个字段，即默认值。 */
+function recordFeePercent(rec) {
+  const v = rec?.detail?.settlement_fee_rate
+  return v != null && Number.isFinite(Number(v)) ? Number(v) : DEFAULT_FEE_PERCENT
+}
 
 /**
  * 一行的结算手续费 / 实付金额 / 实付人民币。
  *
- * 新结算把这三个值随行落库（记的是结算当时的费率），旧记录里没有，就地按当前费率
- * 从应结金额推算——否则本功能上线前的结算记录详情会是一片空白。
+ * 新结算把这三个值随行落库（记的是结算当时的费率），旧记录里没有，就地按该记录的
+ * 费率从应结金额推算——否则本功能上线前的结算记录详情会是一片空白。
  */
-function payoutOf(row, rateValue) {
+function payoutOf(row, rateValue, feePercent = DEFAULT_FEE_PERCENT) {
   const finalJpy = Number(row?.final_amount) || 0
   const fee = row?.settlement_fee != null
     ? Number(row.settlement_fee)
-    : Math.round(finalJpy * SETTLEMENT_FEE_RATE)
+    : Math.round(finalJpy * (Number(feePercent) || 0) / 100)
   const payout = row?.payout_amount != null ? Number(row.payout_amount) : finalJpy - fee
   let cny = row?.payout_amount_cny
   if (cny == null) {
@@ -68,12 +74,14 @@ function payoutOf(row, rateValue) {
 }
 
 /**
- * 分账计算：耗材按净收益分摊、待结算物品按各人比例分摊，
- * 最终应结 = 净收益 − 耗材分摊 − 待结算物品分摊，实付 = 应结 − 结算手续费。
+ * 分账计算：结算固定费按净收益分摊、待结算物品按各人比例分摊，
+ * 最终应结 = 净收益 − 固定费分摊 − 待结算物品分摊，实付 = 应结 − 结算手续费（应结 × 费率）。
+ * 固定费落库沿用旧「耗材」的字段名（consumable_*），旧记录才不会丢。
  *
  * 首次结算与「重新结算」共用这一份实现——两边各写一遍，最大余数法的尾数必然对不齐。
  */
-function buildSettlementRows({ rows, consumableTotal, pendingTotal, ratioOf, rate }) {
+function buildSettlementRows({ rows, consumableTotal, pendingTotal, ratioOf, rate, feePercent }) {
+  const feeRatio = Math.max(0, Number(feePercent) || 0) / 100
   const src = rows || []
 
   const netWeights = src.map((r) => Math.max(Number(r.net_income) || 0, 0))
@@ -86,7 +94,7 @@ function buildSettlementRows({ rows, consumableTotal, pendingTotal, ratioOf, rat
 
   return src.map((r, i) => {
     const finalJpy = (Number(r.net_income) || 0) - consumableShares[i] - pendingShares[i]
-    const fee = Math.round(finalJpy * SETTLEMENT_FEE_RATE)
+    const fee = Math.round(finalJpy * feeRatio)
     const payout = finalJpy - fee
     return {
       ...r,
@@ -133,12 +141,12 @@ export default defineComponent({
     const loaded = ref(false)
     const dateRange = ref([])
 
-    // 耗材：明细表格（名称/数量/单价/币种），合计折算日元后按净收益分摊。
-    // 前两条为固定耗材（泡泡纸、胶带），名称随语言显示，不可删除。
-    const consumables = ref([
-      { nameKey: 'system.settlementConsumableBubble', name: '', quantity: 0, unit_price: 0, currency: 'JPY', fixed: true },
-      { nameKey: 'system.settlementConsumableTape', name: '', quantity: 0, unit_price: 0, currency: 'JPY', fixed: true },
-    ])
+    // 结算固定费：登记一次长期生效，每次结算全部带入、按净收益分摊；保存结算只存快照，不消耗
+    const fixedFees = ref([])
+    const fixedForm = ref({ name: '', quantity: 1, unit_price: 0, currency: 'JPY' })
+    const fixedAdding = ref(false)
+    // 结算手续费率（%）：实付 = 应结 − 应结 × 费率；打开页面时沿用最近一次结算的费率
+    const feeRate = ref(DEFAULT_FEE_PERCENT)
     // 待结算物品（原「设备/材料」）：两次结算之间随时登记并入库，本次结算全部自动带入，
     // 按各归属人「分摊比例」分摊。保存结算后被绑定到该记录、不再出现。
     const pendingItems = ref([])
@@ -153,7 +161,6 @@ export default defineComponent({
     const rows = ref([])
     const overall = ref({ order_count: 0, sum_amount: 0, sum_service_fee: 0, sum_shipping_fee: 0, packaging: 0, net_income: 0 })
     const assignedNet = ref(0)
-    const unassignedNet = ref(0)
 
     // 结算记录 & 已结算区间（用于禁选已结算天数）
     const saving = ref(false)
@@ -164,8 +171,22 @@ export default defineComponent({
     const resettling = ref(false)
 
     const rate = computed(() => Math.max(0, Number(exchangeRate.value) || 0))
+    // 页面上按「100 日元 = ? 人民币」输入与显示；内部与落库仍是 1 人民币 = ? 日元（exchangeRate），
+    // 旧结算记录与所有换算口径因此不变
+    const rateInput = computed({
+      get: () => (rate.value > 0 ? Math.round((100 / rate.value) * 10000) / 10000 : null),
+      set: (v) => {
+        const n = Number(v)
+        exchangeRate.value = n > 0 ? 100 / n : null
+      },
+    })
     const hasRate = computed(() => rate.value > 0)
 
+    // 1 人民币 = rate 日元 → 「100 日元 = ? 人民币」的显示值
+    function formatRate100(r) {
+      const n = Number(r) || 0
+      return n > 0 ? (100 / n).toFixed(4) : '-'
+    }
     function formatYen(v) {
       return Number(v || 0).toLocaleString()
     }
@@ -178,7 +199,7 @@ export default defineComponent({
       return (Number(jpy) || 0) / rate.value
     }
 
-    // 明细表格通用：名称显示、单条小计（原币金额）、折算日元、小计文案、增删行
+    // 明细表格通用：名称显示（旧记录快照里的泡泡纸/胶带按语言显示）、小计文案、折算日元
     function displayName(row) {
       return row.fixed ? t(row.nameKey) : (row.name || '')
     }
@@ -193,26 +214,17 @@ export default defineComponent({
     function tableTotalJpy(list) {
       return tableTotalJpyAt(list, rate.value)
     }
-    function addRow(listRef) {
-      listRef.value.push({ name: '', quantity: 0, unit_price: 0, currency: 'JPY', fixed: false })
-    }
-    function removeRow(listRef, index) {
-      listRef.value.splice(index, 1)
-    }
     // 切到日元时单价取整（日元无小数）
     function onCurrencyChange(row) {
       if (row.currency !== 'CNY') {
         row.unit_price = Math.round(Number(row.unit_price) || 0)
       }
     }
-    const addConsumable = () => addRow(consumables)
-    const removeConsumable = (index) => removeRow(consumables, index)
-
-    const consumableTotalJpy = computed(() => tableTotalJpy(consumables.value))
+    const consumableTotalJpy = computed(() => tableTotalJpy(fixedFees.value))
     const pendingTotalJpy = computed(() => tableTotalJpy(pendingItems.value))
 
-    // 耗材按净收益（取正值）分摊；待结算物品按各人卡片填写的比例分摊；
-    // 最终应结 = 净收益 − 耗材分摊 − 待结算物品分摊
+    // 结算固定费按净收益（取正值）分摊；待结算物品按各人卡片填写的比例分摊；
+    // 最终应结 = 净收益 − 固定费分摊 − 待结算物品分摊
     const tableRows = computed(() =>
       buildSettlementRows({
         rows: rows.value,
@@ -220,15 +232,21 @@ export default defineComponent({
         pendingTotal: pendingTotalJpy.value,
         ratioOf: (r) => ratioMap.value[r.owner_user_id],
         rate: rate.value,
+        feePercent: feeRate.value,
       })
     )
 
     const totals = computed(() => {
       const list = tableRows.value
       const finalJpy = list.reduce((a, r) => a + (Number(r.final_amount) || 0), 0)
-      // 实付合计按各行相加，而不是对合计再打九折：逐行取整后两者会差几日元
+      // 实付合计按各行相加，而不是对合计再扣手续费：逐行取整后两者会差几日元
       const payoutJpy = list.reduce((a, r) => a + (Number(r.payout_amount) || 0), 0)
+      const sum = (key) => list.reduce((a, r) => a + (Number(r[key]) || 0), 0)
       return {
+        sum_amount: sum('sum_amount'),
+        sum_service_fee: sum('sum_service_fee'),
+        sum_shipping_fee: sum('sum_shipping_fee'),
+        packaging: sum('packaging'),
         net_income: list.reduce((a, r) => a + (Number(r.net_income) || 0), 0),
         consumable_share: list.reduce((a, r) => a + (Number(r.consumable_share) || 0), 0),
         equipment_share: list.reduce((a, r) => a + (Number(r.equipment_share) || 0), 0),
@@ -239,6 +257,50 @@ export default defineComponent({
         payout_amount_cny: toCny(payoutJpy),
       }
     })
+
+    async function loadFixedFees() {
+      try {
+        const res = await settlementApi.fixedFees()
+        fixedFees.value = Array.isArray(res?.items) ? res.items : []
+      } catch {
+        fixedFees.value = []
+      }
+    }
+
+    async function addFixedFee() {
+      const form = fixedForm.value
+      if (!String(form.name || '').trim()) {
+        ElMessage.warning(t('system.settlementPendingNameRequired'))
+        return
+      }
+      fixedAdding.value = true
+      try {
+        await settlementApi.addFixedFee({
+          name: String(form.name).trim(),
+          quantity: Math.max(0, Math.round(Number(form.quantity) || 0)),
+          unit_price: Math.max(0, Number(form.unit_price) || 0),
+          currency: form.currency,
+        })
+        fixedForm.value = { name: '', quantity: 1, unit_price: 0, currency: 'JPY' }
+        await loadFixedFees()
+        ElMessage.success(t('system.settlementFixedFeeAdded'))
+      } finally {
+        fixedAdding.value = false
+      }
+    }
+
+    async function removeFixedFee(row) {
+      try {
+        await ElMessageBox.confirm(t('system.settlementFixedFeeDeleteConfirm'), t('common.warning'), {
+          type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel')
+        })
+      } catch {
+        return
+      }
+      await settlementApi.deleteFixedFee(row.id)
+      await loadFixedFees()
+      ElMessage.success(t('system.settlementDeleteSuccess'))
+    }
 
     async function loadPendingItems() {
       try {
@@ -300,7 +362,6 @@ export default defineComponent({
         rows.value = Array.isArray(res?.rows) ? res.rows : []
         overall.value = res?.overall || overall.value
         assignedNet.value = Number(res?.assigned_net_income || 0)
-        unassignedNet.value = Number(res?.unassigned_net_income || 0)
         // 初始化/保留各归属人的比例输入（新出现的默认空，已存在的沿用）
         const nextRatio = {}
         for (const r of rows.value) {
@@ -332,7 +393,7 @@ export default defineComponent({
         const val = Number(res?.rate)
         if (val > 0) {
           exchangeRate.value = val
-          if (notify) ElMessage.success(t('system.settlementRateFetched', { rate: val }))
+          if (notify) ElMessage.success(t('system.settlementRateFetched', { rate: formatRate100(val) }))
         }
       } catch (e) {
         if (notify) ElMessage.warning(e?.response?.data?.detail || t('system.settlementRateFetchFailed'))
@@ -365,6 +426,22 @@ export default defineComponent({
       }
     }
 
+    // 结算区间默认 = 上次结算结束日的次日 ~ 昨天（保存时后端也只收已过完的日期）。
+    // 从未结算过、或已结到昨天时清空，由人自己选。
+    function applyDefaultRange() {
+      const lastEnd = (settledRanges.value || []).reduce((m, r) => Math.max(m, Number(r.end_date) || 0), 0)
+      const now = new Date()
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime()
+      if (!lastEnd) {
+        dateRange.value = []
+        return
+      }
+      // end_date 是结束日 23:59:59，+1 秒即次日本地 0 点
+      const d = new Date((lastEnd + 1) * 1000)
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+      dateRange.value = start <= yesterday ? [start, yesterday] : []
+    }
+
     async function loadRecords() {
       try {
         const res = await settlementApi.listRecords()
@@ -386,7 +463,9 @@ export default defineComponent({
       const payload = {
         ...rangeSeconds(),
         exchange_rate: hasRate.value ? rate.value : null,
-        consumables: consumables.value,
+        settlement_fee_rate: Math.max(0, Number(feeRate.value) || 0),
+        // 结算固定费快照（沿用旧「耗材」字段名）
+        consumables: fixedFees.value,
         // 后端按快照里的 id 把这几件物品标记为已结算，故必须原样带上 id
         equipments: pendingItems.value,
         rows: serializeRows(tableRows.value, (r) => ratioMap.value[r.owner_user_id]),
@@ -401,6 +480,7 @@ export default defineComponent({
         await settlementApi.saveRecord(payload)
         ElMessage.success(t('system.settlementSaveSuccess'))
         await Promise.all([loadSettledRanges(), loadRecords(), loadPendingItems()])
+        applyDefaultRange()
       } finally {
         saving.value = false
       }
@@ -411,14 +491,22 @@ export default defineComponent({
       detailVisible.value = true
     }
 
-    /** 详情弹窗里这条记录的手续费/实付合计（快照没有这几列的旧记录按当前费率推算）。 */
+    /** 详情弹窗里这条记录的手续费率（%）。 */
+    const detailFeePercent = computed(() => recordFeePercent(detailRecord.value))
+
+    /** 详情弹窗里一行的手续费/实付（缺失值按该记录自己的费率推算）。 */
+    function detailPayoutOf(row) {
+      return payoutOf(row, detailRecord.value?.exchange_rate, detailFeePercent.value)
+    }
+
+    /** 详情弹窗里这条记录的手续费/实付合计。 */
     const detailPayout = computed(() => {
       const rec = detailRecord.value
       const list = rec?.rows || []
       let fee = 0
       let payout = 0
       for (const r of list) {
-        const p = payoutOf(r, rec?.exchange_rate)
+        const p = detailPayoutOf(r)
         fee += p.fee
         payout += p.payout
       }
@@ -475,7 +563,7 @@ export default defineComponent({
     /**
      * 重新结算：同一区间用最新订单数据重算，结果与原结算并存（后端算差额）。
      *
-     * 汇率、耗材、待结算物品全部沿用这条记录的快照，只有订单重查：差额必须只来自
+     * 汇率、结算固定费、待结算物品、手续费率全部沿用这条记录的快照，只有订单重查：差额必须只来自
      * 订单变化，混进汇率浮动就成了「谁也说不清为什么多出这几百块」。待结算物品本来
      * 也已经绑定在这条结算上，不存在「最新」一说。
      */
@@ -499,6 +587,7 @@ export default defineComponent({
           pendingTotal,
           ratioOf: (r) => ratios[r.owner_user_id],
           rate: recRate,
+          feePercent: recordFeePercent(rec),
         })
 
         await settlementApi.resettleRecord(rec.id, {
@@ -544,13 +633,17 @@ export default defineComponent({
       ElMessage.success(t('system.settlementDeleteSuccess'))
       // 该记录绑定的待结算物品会被后端解绑，重新回到待结算列表
       await Promise.all([loadSettledRanges(), loadRecords(), loadPendingItems()])
+      applyDefaultRange()
     }
 
-    onMounted(() => {
-      loadSettledRanges()
-      loadRecords()
+    onMounted(async () => {
+      loadSettledRanges().then(applyDefaultRange)
+      loadFixedFees()
       loadPendingItems()
       loadExchangeRate()
+      await loadRecords()
+      // 记录按结算区间倒序，第一条即最近一次结算
+      if (records.value.length) feeRate.value = recordFeePercent(records.value[0])
     })
 
     return {
@@ -558,7 +651,12 @@ export default defineComponent({
       loading,
       loaded,
       dateRange,
-      consumables,
+      fixedFees,
+      fixedForm,
+      fixedAdding,
+      addFixedFee,
+      removeFixedFee,
+      feeRate,
       pendingItems,
       pendingForm,
       pendingAdding,
@@ -566,13 +664,14 @@ export default defineComponent({
       removePendingItem,
       ratioMap,
       exchangeRate,
+      rateInput,
+      formatRate100,
       rateLoading,
       loadExchangeRate,
       hasRate,
       rows,
       overall,
       assignedNet,
-      unassignedNet,
       tableRows,
       totals,
       consumableTotalJpy,
@@ -582,8 +681,6 @@ export default defineComponent({
       displayName,
       rowSubtotalText,
       onCurrencyChange,
-      addConsumable,
-      removeConsumable,
       load,
       saving,
       settledRanges,
@@ -592,8 +689,8 @@ export default defineComponent({
       detailRecord,
       openDetail,
       detailPayout,
-      payoutOf,
-      feePercent: Math.round(SETTLEMENT_FEE_RATE * 100),
+      detailPayoutOf,
+      detailFeePercent,
       resettling,
       resettleRecord,
       resettleDiff,

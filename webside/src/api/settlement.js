@@ -15,6 +15,10 @@ export const settlementApi = {
   pendingItems: () => http.get('/use_web/system/settlement/pending-items'),
   addPendingItem: (data) => http.post('/use_web/system/settlement/pending-items', data),
   deletePendingItem: (id) => http.delete(`/use_web/system/settlement/pending-items/${id}`),
+  // 结算固定费：每次结算都扣除，不随结算消耗
+  fixedFees: () => http.get('/use_web/system/settlement/fixed-fees'),
+  addFixedFee: (data) => http.post('/use_web/system/settlement/fixed-fees', data),
+  deleteFixedFee: (id) => http.delete(`/use_web/system/settlement/fixed-fees/${id}`),
   // 汇率：Google Finance CNY→JPY
   exchangeRate: () => http.get('/use_web/system/settlement/exchange-rate')
 }

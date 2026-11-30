@@ -798,7 +798,7 @@ header, not cookies, so the dangerous wildcard+credentials combination never occ
 人民币（复用出售结算的 `/settlement/exchange-rate`），明细带商品图，再整批「标记已结算」。
 已结算的行只从工具栏「已结算单」回看（只读）。购入商品页的汇总条同样恒为未结算口径
 （前端给 `stats` 固定传 `settlement_status=0`），与列表的结算筛选脱钩。它**没有**
-出售结算那套耗材分摊 / 分成比例 / 结算记录快照：代购的结算状态就落在 `purchase_items`
+出售结算那套结算固定费分摊 / 分成比例 / 手续费率 / 结算记录快照：代购的结算状态就落在 `purchase_items`
 那一列上、可以来回改，不需要再存一份快照。
 
 - **三态可来回改**：`settlement_status` 0=未结算 / 1=已结算 / 2=无需结算，默认 0。

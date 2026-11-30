@@ -5,7 +5,7 @@
 故金额只需在此登记，实际分摊与最终应结仍由结算页面实时计算。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel as PydModel
@@ -47,14 +47,11 @@ def list_pending_items(_auth: Dict[str, Any] = Depends(require_auth)) -> Dict[st
     return {"items": [_to_item(r) for r in recs]}
 
 
-def create_pending_item(
-    body: PendingItemBody,
-    auth: Dict[str, Any] = Depends(require_auth),
-) -> Dict[str, Any]:
-    """登记一件待结算物品。"""
+def normalize_item_body(body: PendingItemBody) -> Tuple[str, int, float, str]:
+    """校验并规整 名称/数量/单价/币种（待结算物品与结算固定费共用）。"""
     name = (body.name or "").strip()
     if not name:
-        raise HTTPException(status_code=400, detail="请输入物品名称")
+        raise HTTPException(status_code=400, detail="请输入名称")
     currency = (body.currency or "JPY").upper()
     if currency not in _CURRENCIES:
         raise HTTPException(status_code=400, detail="币种只能是 JPY 或 CNY")
@@ -65,7 +62,15 @@ def create_pending_item(
     if currency == "JPY":
         # 日元无小数，与结算页面耗材/设备表的处理一致
         unit_price = float(round(unit_price))
+    return name, quantity, unit_price, currency
 
+
+def create_pending_item(
+    body: PendingItemBody,
+    auth: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """登记一件待结算物品。"""
+    name, quantity, unit_price, currency = normalize_item_body(body)
     rec = PendingSettlementItemModel(
         name=name,
         quantity=quantity,

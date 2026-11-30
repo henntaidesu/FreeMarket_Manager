@@ -24,6 +24,7 @@ from .models import (
     CostExpenseModel,
     SettlementRecordModel,
     PendingSettlementItemModel,
+    SettlementFixedFeeModel,
     OrderModel,
     OrderNoteModel,
     OrderOutboundLineModel,
@@ -767,6 +768,7 @@ class DBManager:
             CostExpenseModel,  # 成本支出
             SettlementRecordModel,  # 结算记录（结算快照 + 已结区间）
             PendingSettlementItemModel,  # 待结算物品（依赖 settlement_records，仅顺序习惯）
+            SettlementFixedFeeModel,  # 结算固定费（每次结算都扣，不随结算消耗）
             OrderModel,       # 订单管理
             OrderOutboundLineModel,  # 订单解析出的待出库明细（依赖 orders / inventory 逻辑）
             OrderNoteModel,  # 订单备注（待办页/订单页共用，按订单号独立存放）

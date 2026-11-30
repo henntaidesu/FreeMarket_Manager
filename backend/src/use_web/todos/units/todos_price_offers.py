@@ -11,7 +11,9 @@
 - 这件商品最近 24 小时内没有新请求（平台侧每条请求 24 小时过期）；或
 - 本地处理到「没有待处理」（``desired_price_offers.pending_count = 0``，逐条状态见
   ``desired_price/desired_price_state.py``），且那次结论不早于最新一条请求——之后再来的新请求
-  不受旧结论影响。
+  不受旧结论影响；或
+- 这件商品已出现在待发货里（同账号同商品有待发货类待办，含已发货软删的）——卖掉了，
+  降价请求再无意义。
 """
 
 import time
@@ -76,13 +78,19 @@ def list_price_offer_todos(
     """待办形状的降价请求行（一件商品一行），越早过期的越前。"""
     if kind and str(kind).strip() not in PRICE_OFFER_KINDS:
         return []
+    # 延迟导入：todos_query 在模块级导入本模块
+    from .todos_query import _WAIT_SHIPPING_COND
+
     where_sql, params = _build_where(account_id, kind, keyword, platform)
     rows = DatabaseManager().execute_query(
         f"""
         SELECT n.[id], n.[account_id], n.[platform], n.[kind], n.[message],
                COALESCE(n.[item_thumbnail], n.[photo_url]), n.[item_id], n.[item_name],
                n.[price], COALESCE(n.[mercari_created], 0), n.[synced_at],
-               a.[account_name], o.[state], o.[pending_count], o.[synced_at]
+               a.[account_name], o.[state], o.[pending_count], o.[synced_at],
+               CASE WHEN EXISTS (SELECT 1 FROM [todo_items] t
+                   WHERE t.[account_id] = n.[account_id] AND t.[item_id] = n.[item_id]
+                   AND {_WAIT_SHIPPING_COND}) THEN 1 ELSE 0 END
         FROM [notifications] n
         LEFT JOIN [shop_accounts] a ON a.[id] = n.[account_id]
         LEFT JOIN [desired_price_offers] o
@@ -105,7 +113,8 @@ def list_price_offer_todos(
         offer_synced = int(latest[14] or 0)
         # 本地结论覆盖到了最新一条请求：pending_count 就是准的
         settled_fresh = pending is not None and live and offer_synced >= int(live[0][9])
-        done = (not live) or (settled_fresh and pending == 0)
+        sold = bool(latest[15])
+        done = sold or (not live) or (settled_fresh and pending == 0)
         if done and not include_deleted:
             continue
         shown = live or reqs

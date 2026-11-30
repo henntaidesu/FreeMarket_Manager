@@ -22,6 +22,9 @@ class SettlementSaveBody(PydModel):
     start: int
     end: int
     exchange_rate: Optional[float] = None
+    # 结算手续费率（百分比，如 10 = 应结的 10%）；旧记录没有，前端按 10 推算
+    settlement_fee_rate: Optional[float] = None
+    # 结算固定费快照（原「耗材」，沿用字段名以兼容旧记录）
     consumables: List[Dict[str, Any]] = []
     # 待结算物品（原「设备/材料」）：来自 pending_settlement_items，每项都带 id
     equipments: List[Dict[str, Any]] = []
@@ -66,6 +69,9 @@ def save_settlement(
     end = int(body.end)
     if end < start:
         raise HTTPException(status_code=400, detail="结算结束日期不能早于开始日期")
+    fee_rate = body.settlement_fee_rate
+    if fee_rate is not None and not (0 <= float(fee_rate) <= 100):
+        raise HTTPException(status_code=400, detail="结算手续费率须在 0~100 之间")
     # 只允许结算**已过完**的日期：区间含今天/未来时，之后才完成的订单会落在已结算
     # 且被永久锁定（禁止重叠重结）的天里，钱悄无声息永远分不出去
     if end >= _today_local_midnight_ts():
@@ -79,6 +85,7 @@ def save_settlement(
         "start": start,
         "end": end,
         "exchange_rate": body.exchange_rate,
+        "settlement_fee_rate": body.settlement_fee_rate,
         "consumables": body.consumables,
         "equipments": body.equipments,
         "rows": body.rows,

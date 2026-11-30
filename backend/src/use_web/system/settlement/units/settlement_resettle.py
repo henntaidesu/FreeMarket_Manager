@@ -6,7 +6,7 @@
 
 - **汇率沿用原结算快照里的值**：差额只应来自订单变化，跟着当天汇率浮动会把汇率
   波动也算成欠款。
-- 耗材 / 待结算物品同样沿用原快照——待结算物品在保存时已绑定到这条结算记录上，
+- 结算固定费 / 待结算物品 / 结算手续费率同样沿用原快照——待结算物品在保存时已绑定到这条结算记录上，
   本来就不存在「最新」一说。所以重算的只有订单。
 - 再次重算覆盖上一次的重算结果，差额**始终相对原结算**（而不是上一次重算），
   这样「还差多少钱没结」永远只看一个数。
@@ -135,6 +135,7 @@ def resettle_settlement(
         "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "operator": auth.get("username"),
         "exchange_rate": data.get("exchange_rate"),
+        "settlement_fee_rate": (_parse_json(data.get("detail_json")) or {}).get("settlement_fee_rate"),
         "rows": body.rows or [],
         "overall": overall,
         "assigned_net_income": _int(body.assigned_net_income),

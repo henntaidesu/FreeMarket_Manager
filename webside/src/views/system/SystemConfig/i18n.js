@@ -325,7 +325,8 @@ export default {
       system_settlement: {
         save: '保存结算',
         resettle: '重新结算',
-        pending: '待结算物品'
+        pending: '待结算物品',
+        fixed_fee: '结算固定费'
       },
       system_warehouses: {
         create: '新增仓库 / 货架',
@@ -803,7 +804,8 @@ export default {
       system_settlement: {
         save: '精算を保存',
         resettle: '再精算',
-        pending: '精算待ちの品目'
+        pending: '精算待ちの品目',
+        fixed_fee: '精算固定費'
       },
       system_warehouses: {
         create: '倉庫 / 棚の追加',
@@ -1281,7 +1283,8 @@ export default {
       system_settlement: {
         save: 'Save settlement',
         resettle: 'Re-settle',
-        pending: 'Pending items'
+        pending: 'Pending items',
+        fixed_fee: 'Fixed settlement fees'
       },
       system_warehouses: {
         create: 'Add warehouse / shelf',

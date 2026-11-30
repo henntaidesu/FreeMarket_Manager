@@ -141,9 +141,10 @@ PAGE_FEATURES = {
         "settle",            # 按人整批标记已结算
     ),
     "system/settlement": (
-        "save",              # 保存结算（含耗材行）
+        "save",              # 保存结算
         "resettle",          # 重新结算 / 删除结算记录
         "pending",           # 待结算物品 新增 / 删除
+        "fixed_fee",         # 结算固定费 新增 / 删除
     ),
     "system/warehouses": (
         "create",            # 新增仓库 / 货架

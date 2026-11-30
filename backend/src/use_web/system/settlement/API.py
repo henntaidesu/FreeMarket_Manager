@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 from ....page_access import require_feature
 
 from .units.exchange_rate import get_exchange_rate
+from .units.fixed_fees import create_fixed_fee, delete_fixed_fee, list_fixed_fees
 from .units.pending_items import (
     create_pending_item,
     delete_pending_item,
@@ -48,6 +49,12 @@ router.add_api_route("/pending-items", list_pending_items, methods=["GET"])
 router.add_api_route("/pending-items", create_pending_item, methods=["POST"], dependencies=_f("system/settlement:pending"))
 router.add_api_route(
     "/pending-items/{pid}", delete_pending_item, methods=["DELETE"], dependencies=_f("system/settlement:pending"),
+)
+# 结算固定费：每次结算都扣，不随结算消耗
+router.add_api_route("/fixed-fees", list_fixed_fees, methods=["GET"])
+router.add_api_route("/fixed-fees", create_fixed_fee, methods=["POST"], dependencies=_f("system/settlement:fixed_fee"))
+router.add_api_route(
+    "/fixed-fees/{fid}", delete_fixed_fee, methods=["DELETE"], dependencies=_f("system/settlement:fixed_fee"),
 )
 # 汇率：Google Finance CNY→JPY
 router.add_api_route("/exchange-rate", get_exchange_rate, methods=["GET"])

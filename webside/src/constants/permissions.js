@@ -19,7 +19,7 @@ export const PAGE_FEATURES = {
   tasks: ['cancel', 'retry'],
   'system/purchases': ['sync', 'edit', 'message', 'receive'],
   'system/purchase-settlement': ['settle'],
-  'system/settlement': ['save', 'resettle', 'pending'],
+  'system/settlement': ['save', 'resettle', 'pending', 'fixed_fee'],
   'system/warehouses': ['create', 'edit', 'delete', 'print'],
   'system/inbound-shipments': ['edit', 'delete', 'ship', 'receive', 'close'],
   'system/cost-records': ['create', 'edit', 'delete'],

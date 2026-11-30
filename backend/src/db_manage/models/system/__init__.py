@@ -6,6 +6,7 @@ from .cost_record import CostRecordModel
 from .cost_expense import CostExpenseModel
 from .settlement_record import SettlementRecordModel
 from .pending_settlement_item import PendingSettlementItemModel
+from .settlement_fixed_fee import SettlementFixedFeeModel
 from .warehouse import WarehouseModel
 from .category import CategoryModel
 from .product_type import ProductTypeModel
@@ -27,6 +28,7 @@ __all__ = [
     "CostExpenseModel",
     "SettlementRecordModel",
     "PendingSettlementItemModel",
+    "SettlementFixedFeeModel",
     "WarehouseModel",
     "CategoryModel",
     "ProductTypeModel",
