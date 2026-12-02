@@ -70,6 +70,45 @@ function siteOf(req) {
   return SITES[parseCookies(req)[SITE_COOKIE]] || SITES[DEFAULT_SITE];
 }
 
+// ---------------- 账号槽位：<BASE>/__acct/<槽位>/... ----------------
+// 同一个代理源上同时开多个账号：Cookie 只按主机分、不分端口，所以每个账号的登录态、票据、
+// 站点位都落在自己的路径 <BASE>/__acct/<槽位> 下（Cookie Path），浏览器只把这一份带给该路径下的请求。
+// 页面里的根相对地址（Next 的 pushState / RSC 请求 / location.assign）由注入脚本补回这段前缀，
+// 漏网的再由 handler 按 Referer 307 回来。没有槽位的请求就是旧的根挂载，照旧可用。
+const ACCT_SEG = "__acct";
+const SLOT_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+// path → { underBase, slot, mount, rel }；mount = 本次请求在浏览器眼里的挂载点（不含门户前缀）。
+function splitMount(path) {
+  const underBase = !BASE || path === BASE || path.startsWith(BASE + "/");
+  // 只有恰好等于 BASE、或落在 BASE/ 之下，才剥前缀。光用 startsWith 会把 /mpfoo 切成
+  // "foo"，进而拼出 https://jp.mercari.comfoo 这种畸形上游地址。
+  let rel = BASE && underBase ? path.slice(BASE.length) : path;
+  const m = rel.match(/^\/__acct\/([^/]+)(\/.*)?$/);
+  if (m && SLOT_RE.test(m[1])) {
+    return { underBase, slot: m[1], mount: `${BASE}/${ACCT_SEG}/${m[1]}`, rel: m[2] || "/" };
+  }
+  return { underBase, slot: "", mount: BASE, rel: rel || "/" };
+}
+
+// 地址栏 / Next-Url 里的路径去掉门户前缀与挂载点，还原成上游路径。
+function stripMountPath(p, mount) {
+  let s = String(p).replace(PORTAL_PREFIX_RE, "");
+  if (mount && (s === mount || s.startsWith(mount + "/") || s.startsWith(mount + "?"))) s = s.slice(mount.length);
+  return s || "/";
+}
+
+// 没带槽位的请求若来自某个槽位的页面（Referer 里有 /__acct/<槽位>/），就是注入脚本没兜住的
+// 根相对地址：307 回该槽位（保留方法与请求体）。
+function slotFromReferer(req, host) {
+  const ref = String(req.headers["referer"] || "");
+  let u;
+  try { u = new URL(ref); } catch { return ""; }
+  if (u.host !== host) return "";
+  const m = u.pathname.match(/\/__acct\/([^/]+)(?:\/|$)/);
+  return m && SLOT_RE.test(m[1]) ? m[1] : "";
+}
+
 // 针对性 JS 文本替换：干掉硬编码 host 检查 / 强制跳转等。默认空，按需补。
 const JS_PATCHES = [];
 
@@ -174,7 +213,7 @@ function denySession(res) {
   res.end(
     '<meta charset="utf-8"><h3>注入会话不存在或已过期</h3>' +
       `<p>会话最长 ${mins} 分钟，且不会自动续期。` +
-      "请回到系统的「店铺账号」页重新点击「Cookie 访问」。</p>"
+      "请回到系统的「店铺账号」页重新点击「直接访问」。</p>"
   );
 }
 
@@ -344,21 +383,31 @@ const handler = async (req, res) => {
     if (path === "/__inject") return handleInject(req, res);
     if (path === "/__capture") return handleCapture(req, res, reqUrl);
 
-    // 4) Cookie 注入引导页：写 Cookie 后跳转进代理站
-    if (path === `${BASE}/__boot`) return handleBoot(req, res, reqUrl, PROXY_HOST);
+    const mt = splitMount(path);
+    const { mount, rel } = mt;
 
-    // 5) 授权闸门：除上面几个自有端点外，一切都要一张有效的注入会话票据。
+    // 4) Cookie 注入引导页：写 Cookie 后跳转进代理站
+    if (mt.underBase && rel === "/__boot") return handleBoot(req, res, reqUrl, PROXY_HOST, mt);
+
+    // 5) 漏掉槽位前缀的请求按 Referer 送回所属槽位，见 slotFromReferer
+    if (!mt.slot) {
+      const s = slotFromReferer(req, PROXY_HOST);
+      if (s) {
+        res.writeHead(307, {
+          location: `${BASE}/${ACCT_SEG}/${s}${rel}${reqUrl.search}`,
+          "cache-control": "no-store",
+        });
+        return res.end();
+      }
+    }
+
+    // 6) 授权闸门：除上面几个自有端点外，一切都要一张有效的注入会话票据。
     //    不按来源地址设限，这是唯一挡住「开放反向代理」的东西。
     const sess = verifySession(req);
     if (!sess) return denySession(res);
 
-    // 6) 解析上游目标（先剥离 BASE 前缀）；上游站点由 __mp_site Cookie 决定
+    // 7) 解析上游目标；上游站点由（本槽位的）__mp_site Cookie 决定
     const site = siteOf(req);
-    // 只有恰好等于 BASE、或落在 BASE/ 之下，才剥前缀。光用 startsWith 会把 /mpfoo 切成
-    // "foo"，进而拼出 https://jp.mercari.comfoo 这种畸形上游地址。
-    let rel =
-      BASE && (path === BASE || path.startsWith(BASE + "/")) ? path.slice(BASE.length) : path;
-    if (rel === "") rel = "/";
     const target = resolveTarget(rel, site);
     if (!target) {
       res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
@@ -381,18 +430,20 @@ const handler = async (req, res) => {
       // 经门户打开时，Next.js 把地址栏里带门户前缀的路径原样放进这两个头，上游认不得，
       // 回一份对不上的 RSC 负载（点进去一片空白、刷新又好了）。Next-Url 还原成上游路径；
       // 路由状态树是编码过的 JSON，混进了门户路径就整条丢掉，上游按首次进入处理。
+      // 账号槽位同理：地址栏带着 /__acct/<槽位>。
       if (lk === "next-url") {
-        fwd[k] = String(v).replace(PORTAL_PREFIX_RE, "") || "/";
+        fwd[k] = stripMountPath(v, mount);
         continue;
       }
-      if (lk === "next-router-state-tree" && String(v).includes(PORTAL_MARK)) continue;
+      if (lk === "next-router-state-tree" &&
+          (String(v).includes(PORTAL_MARK) || String(v).includes(ACCT_SEG))) continue;
       fwd[k] = v;
     }
     if (fwd["origin"]) fwd["origin"] = `https://${site.host}`;
     if (fwd["referer"]) {
       fwd["referer"] = fwd["referer"]
         .split(PROXY_HOST).join(site.host)
-        .replace(new RegExp(`^https?://${escapeReg(site.host)}${escapeReg(BASE)}/__p/[^/]+/`), "https://" + site.host + "/");
+        .replace(new RegExp(`^https?://${escapeReg(site.host)}${escapeReg(mount)}(?:/__p/[^/]+)?(?=/|$)`), "https://" + site.host);
     }
 
     // 8) body
@@ -425,16 +476,16 @@ const handler = async (req, res) => {
     applyCors(outHeaders, req);
     // 这个域名对外可达，但它是一条通往账号登录态的隧道，不该被任何搜索引擎收录。
     outHeaders["x-robots-tag"] = "noindex, nofollow";
-    const cookies = rewriteSetCookie(resp, reqScheme(req));
+    const cookies = rewriteSetCookie(resp, reqScheme(req), mount);
     if (cookies.length) outHeaders["set-cookie"] = cookies;
-    rewriteLocation(outHeaders, upstreamHost, PROXY_HOST, site);
+    rewriteLocation(outHeaders, upstreamHost, PROXY_HOST, site, mount);
 
     const ctype = (resp.headers.get("content-type") || "").toLowerCase();
 
     // 10) HTML：注入运行时劫持脚本 + 改写绝对 URL 属性
     if (ctype.includes("text/html")) {
       let html = await resp.text();
-      html = injectAndRewriteHtml(html, PROXY_HOST, site, sess.gen);
+      html = injectAndRewriteHtml(html, PROXY_HOST, site, sess.gen, mt);
       res.writeHead(resp.status, outHeaders);
       return res.end(html);
     }
@@ -493,6 +544,11 @@ async function handleInject(req, res) {
   // 代理登录：不带 Cookie（浏览器从未登录开始），而是带一个抓取 id 与起始页
   const capture = typeof payload.capture === "string" ? payload.capture : "";
   const start = typeof payload.start === "string" ? payload.start : "";
+  const slot = typeof payload.slot === "string" ? payload.slot : "";
+  if (slot && !SLOT_RE.test(slot)) {
+    res.writeHead(400, { "content-type": "text/plain" });
+    return res.end("bad slot");
+  }
   if (!token || (!cookies.length && !capture)) {
     res.writeHead(400, { "content-type": "text/plain" });
     return res.end("missing token or cookies");
@@ -526,6 +582,7 @@ async function handleInject(req, res) {
     site: siteKey,
     capture,
     start: startUrl,
+    slot,
     expires: Date.now() + ttlSec * 1000,
   });
   res.writeHead(200, { "content-type": "application/json" });
@@ -581,14 +638,14 @@ function chunkSetCookies(list) {
 }
 
 // 发出一批 Set-Cookie；还有剩下的就把剩余批次暂存在一个一次性续传 id 下，跳回 /__boot 续写。
-function sendBootChunk(res, chunks, finalLocation) {
+function sendBootChunk(res, chunks, finalLocation, mount) {
   const first = chunks.shift() || [];
-  let location = finalLocation || `${BASE}/`;
+  let location = finalLocation || `${mount}/`;
   if (chunks.length) {
     pruneBootContinuations();
     const id = crypto.randomBytes(18).toString("base64url");
-    bootContinuations.set(id, { chunks, finalLocation, expires: Date.now() + 60 * 1000 });
-    location = `${BASE}/__boot?cont=${id}`;
+    bootContinuations.set(id, { chunks, finalLocation, mount, expires: Date.now() + 60 * 1000 });
+    location = `${mount}/__boot?cont=${id}`;
   }
   res.writeHead(302, {
     "set-cookie": first,
@@ -604,7 +661,7 @@ function sendBootChunk(res, chunks, finalLocation) {
   res.end("cookie injected, redirecting...");
 }
 
-function handleBoot(req, res, reqUrl, proxyHost) {
+function handleBoot(req, res, reqUrl, proxyHost, mt) {
   const cont = reqUrl.searchParams.get("cont") || "";
   if (cont) {
     pruneBootContinuations();
@@ -612,19 +669,32 @@ function handleBoot(req, res, reqUrl, proxyHost) {
     bootContinuations.delete(cont); // 一次性
     if (!pending) {
       res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
-      return res.end("<h3>注入链接已失效或已被使用，请在系统里重新点击「Cookie 访问」。</h3>");
+      return res.end("<h3>注入链接已失效或已被使用，请在系统里重新点击「直接访问」。</h3>");
     }
-    return sendBootChunk(res, pending.chunks, pending.finalLocation);
+    return sendBootChunk(res, pending.chunks, pending.finalLocation, pending.mount);
   }
   pruneInjections();
   const token = reqUrl.searchParams.get("token") || "";
   const entry = token ? injectionStore.get(token) : null;
   if (!entry) {
     res.writeHead(400, { "content-type": "text/html; charset=utf-8" });
-    return res.end("<h3>注入链接已失效或已被使用，请在系统里重新点击「Cookie 访问」。</h3>");
+    return res.end("<h3>注入链接已失效或已被使用，请在系统里重新点击「直接访问」。</h3>");
+  }
+  // 引导必须发生在该账号自己的槽位路径下：只有这样请求才带着该槽位的旧 Cookie（好清掉），
+  // 写下的 Cookie 也落在这条路径上。地址不对就先跳过去，token 留着不作废。
+  if ((entry.slot || "") !== mt.slot) {
+    const to = entry.slot ? `${BASE}/${ACCT_SEG}/${entry.slot}` : BASE;
+    res.writeHead(302, {
+      location: `${to}/__boot?token=${encodeURIComponent(token)}`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    });
+    return res.end();
   }
   injectionStore.delete(token); // 一次性
-  const cookiePath = BASE || "/";
+  const { mount } = mt;
+  const cookiePath = mount || "/";
+  const rootPath = BASE || "/";
   const siteKey = SITES[entry.site] ? entry.site : DEFAULT_SITE;
   // https 下必须带 Secure：__Secure- / __Host- 前缀的 Cookie 缺了它会被浏览器整条丢弃，
   // 于是「注入了 N 条」但关键那条根本没落地。http 回退时不能加，否则一条都写不进去。
@@ -667,7 +737,11 @@ function handleBoot(req, res, reqUrl, proxyHost) {
   }
   for (const raw of Object.keys(parseCookies(req))) {
     const name = asciiOrNull(raw);
-    if (!name || fresh.has(name) || name === SITE_COOKIE || name === SESSION_COOKIE) continue;
+    if (!name) continue;
+    // 槽位引导时，根路径上的同名 Cookie（旧版根挂载留下的）也一并清掉：它们对所有槽位都可见，
+    // 留着会和本槽位的混在一起发给上游。
+    if (mt.slot) setCookies.push(`${name}=; Path=${rootPath}; Max-Age=0`);
+    if (fresh.has(name) || name === SITE_COOKIE || name === SESSION_COOKIE) continue;
     if (entry.capture && name === CAPTURE_COOKIE) continue;
     setCookies.push(`${name}=; Path=${cookiePath}; Max-Age=0`);
   }
@@ -679,8 +753,8 @@ function handleBoot(req, res, reqUrl, proxyHost) {
     if (c.httpOnly) s += "; HttpOnly";
     setCookies.push(s);
   }
-  const finalLocation = entry.start ? toProxyUrl(entry.start, proxyHost, SITES[siteKey]) : "";
-  sendBootChunk(res, chunkSetCookies(setCookies), finalLocation);
+  const finalLocation = entry.start ? toProxyUrl(entry.start, proxyHost, SITES[siteKey], mount) : "";
+  sendBootChunk(res, chunkSetCookies(setCookies), finalLocation, mount);
 }
 
 // http 还是 https：设了 TLS_CERT/TLS_KEY 就走 https
@@ -703,10 +777,8 @@ if (SCHEME === "https") {
 server.on("upgrade", (req, clientSock, head) => {
   // WebSocket 同样要票：漏掉这里就等于给未授权访客留了一条绕开 HTTP 闸门的通道。
   if (!verifySession(req)) return clientSock.destroy();
-  const wsPath =
-    BASE && (req.url === BASE || req.url.startsWith(BASE + "/"))
-      ? req.url.slice(BASE.length)
-      : req.url;
+  const q = req.url.indexOf("?");
+  const wsPath = splitMount(q === -1 ? req.url : req.url.slice(0, q)).rel + (q === -1 ? "" : req.url.slice(q));
   const m = wsPath.match(/^\/__pws__\/([^/]+)(\/.*)?$/);
   if (!m) return clientSock.destroy();
   const host = m[1];
@@ -754,7 +826,7 @@ function resolveTarget(rel, site) {
 // 不放行本代理的源），见 injectAndRewriteHtml 与注入脚本。
 const STATIC_ASSET_RE = /^\/_next\/static\//;
 
-function toProxyUrl(absUrl, proxyHost, site) {
+function toProxyUrl(absUrl, proxyHost, site, mount) {
   try {
     const u = new URL(absUrl);
     if (u.hostname === proxyHost) return absUrl;
@@ -763,7 +835,7 @@ function toProxyUrl(absUrl, proxyHost, site) {
     // 根相对 <BASE>/__p/...：直连时落在本代理的源上（没有 mixed-content）；经门户打开时
     // 门户会把 HTML 属性与 Location 里的根相对地址折到当前上游（本代理）底下。
     // 写成 //host 的话要靠门户认出这个主机名，localhost 这种不带点的名字它不认。
-    return `${BASE}/__p/${u.hostname}${u.pathname}${u.search}`;
+    return `${mount}/__p/${u.hostname}${u.pathname}${u.search}`;
   } catch {
     return absUrl;
   }
@@ -808,7 +880,7 @@ function applyCors(h, req) {
 }
 
 // 去掉 Domain，下放 SameSite；BASE 非空时把 Path 收敛到 BASE，避免 Cookie 外溢到 SPA。
-function rewriteSetCookie(resp, scheme) {
+function rewriteSetCookie(resp, scheme, mount) {
   const cookies = typeof resp.headers.getSetCookie === "function" ? resp.headers.getSetCookie() : [];
   return cookies
     // 上游无权改写本代理自己的状态位：__mp_sess 是授权票据，__mp_site 决定后续根相对
@@ -824,35 +896,39 @@ function rewriteSetCookie(resp, scheme) {
     // 丢弃 __Secure- / __Host- 前缀的 Cookie（前缀语义强制要求 Secure），登录态随即失效。
     if (scheme !== "https") out = out.replace(/;\s*Secure/i, "");
     out = out.replace(/;\s*SameSite=None/i, "; SameSite=Lax");
-    if (BASE) {
-      if (/;\s*Path=[^;]*/i.test(out)) out = out.replace(/;\s*Path=[^;]*/i, `; Path=${BASE}`);
-      else out += `; Path=${BASE}`;
+    if (mount) {
+      if (/;\s*Path=[^;]*/i.test(out)) out = out.replace(/;\s*Path=[^;]*/i, `; Path=${mount}`);
+      else out += `; Path=${mount}`;
     }
     return out;
   });
 }
 
-function rewriteLocation(h, upstreamHost, proxyHost, site) {
+function rewriteLocation(h, upstreamHost, proxyHost, site, mount) {
   const key = Object.keys(h).find((k) => k.toLowerCase() === "location");
   if (!key) return;
   const loc = h[key];
   let abs = loc;
   if (loc.startsWith("//")) abs = "https:" + loc;
   else if (loc.startsWith("/")) abs = `https://${upstreamHost}${loc}`;
-  h[key] = toProxyUrl(abs, proxyHost, site);
+  h[key] = toProxyUrl(abs, proxyHost, site, mount);
 }
 
 // ---------------- HTML 注入 + 属性改写 ----------------
-function injectAndRewriteHtml(html, proxyHost, site, gen) {
+function injectAndRewriteHtml(html, proxyHost, site, gen, mt) {
+  const { mount } = mt;
+  // 根相对地址补上挂载点（槽位 / 子路径），否则点出去就离开了本账号的 Cookie 路径
+  const underMount = (v) => v === mount || v.startsWith(mount + "/");
   // 直连 CDN 的静态资源（见 STATIC_ASSET_RE）摘掉 crossorigin：带着它浏览器要做 CORS 校验，
   // 而 CDN 只放行市集自己的源，本代理的源会被整条拦下（CSS / JS 全挂）。
   html = html.replace(/<(?:script|link)\b[^>]*>/gi, (tag) =>
     /\/_next\/static\//.test(tag) ? tag.replace(/\s+crossorigin(?:\s*=\s*("|')[^"']*\1)?/gi, "") : tag
   );
-  html = html.replace(/\b(src|href)\s*=\s*("|')(.*?)\2/gi, (full, attr, q, val) => {
+  html = html.replace(/\b(src|href|action)\s*=\s*("|')(.*?)\2/gi, (full, attr, q, val) => {
     let nv = val;
-    if (/^https?:\/\//i.test(val)) nv = toProxyUrl(val, proxyHost, site);
-    else if (val.startsWith("//")) nv = toProxyUrl("https:" + val, proxyHost, site);
+    if (/^https?:\/\//i.test(val)) nv = toProxyUrl(val, proxyHost, site, mount);
+    else if (val.startsWith("//")) nv = toProxyUrl("https:" + val, proxyHost, site, mount);
+    else if (mount && val.startsWith("/") && !underMount(val)) nv = mount + val;
     return `${attr}=${q}${nv}${q}`;
   });
   html = html.replace(/\bsrcset\s*=\s*("|')(.*?)\1/gi, (full, q, val) => {
@@ -862,13 +938,14 @@ function injectAndRewriteHtml(html, proxyHost, site, gen) {
       const url = sp === -1 ? seg : seg.slice(0, sp);
       const desc = sp === -1 ? "" : seg.slice(sp);
       let nu = url;
-      if (/^https?:\/\//i.test(url)) nu = toProxyUrl(url, proxyHost, site);
-      else if (url.startsWith("//")) nu = toProxyUrl("https:" + url, proxyHost, site);
+      if (/^https?:\/\//i.test(url)) nu = toProxyUrl(url, proxyHost, site, mount);
+      else if (url.startsWith("//")) nu = toProxyUrl("https:" + url, proxyHost, site, mount);
+      else if (mount && url.startsWith("/") && !underMount(url)) nu = mount + url;
       return nu + desc;
     }).join(", ");
     return `srcset=${q}${nv}${q}`;
   });
-  const tag = `<script>${buildClientScript(proxyHost, site, gen)}</script>`;
+  const tag = `<script>${buildClientScript(proxyHost, site, gen, mt)}</script>`;
   const m = html.match(/<head[^>]*>/i);
   if (m) {
     const idx = m.index + m[0].length;
@@ -878,18 +955,20 @@ function injectAndRewriteHtml(html, proxyHost, site, gen) {
 }
 
 // ---------------- 注入页面的运行时劫持脚本 ----------------
-function buildClientScript(proxyHost, site, gen) {
+function buildClientScript(proxyHost, site, gen, mt) {
   return `
 (function(){
-  var PROXY=${JSON.stringify(proxyHost)};
-  var BASE=${JSON.stringify(BASE)};
+  var BASE=${JSON.stringify(BASE)},MOUNT=${JSON.stringify(mt.mount)},SLOT=${JSON.stringify(mt.slot)};
   // 市集页面的 localStorage / sessionStorage 收进自己的命名空间（NS），票据换了（GEN 变了）
   // 就在页面脚本跑之前清空这一片。煤炉把访问令牌存在 localStorage（authTokenData），
   // 只换 Cookie 的话页面照旧拿上一个账号的令牌调接口——换账号访问仍显示旧账号就是这么来的。
   // 经门户打开时那片存储和本系统共用（门户按「门户用户 + 卡片」分），所以只能清自己这一片，
   // 也顺带让市集页面读不到本系统存的东西。门户的包装在本层之前或之后套上都成立：
   // 本层只管它拿到的那一个 Storage 底下以 NS 开头的键。
-  var NS="__mp:",GEN=${JSON.stringify(gen || "")};
+  // 账号槽位各用一片（localStorage 按源共享，同时开着的几个账号否则会互相覆盖令牌）。
+  // 用 __mpa: 而不是在 __mp: 底下再分：旧根挂载的清空只认 __mp: 开头，不会波及槽位。
+  var NS=SLOT?"__mpa:"+SLOT+":":"__mp:",GEN=${JSON.stringify(gen || "")};
+  var GEN_KEY=SLOT?"__mpa_gen:"+SLOT:"__mp_gen";
   function nsStorage(base){
     function keys(){var o=[];for(var i=0;i<base.length;i++){var k=base.key(i);if(k!==null&&k.indexOf(NS)===0)o.push(k.slice(NS.length));}return o;}
     function wipe(){keys().forEach(function(k){base.removeItem(NS+k);});}
@@ -898,7 +977,7 @@ function buildClientScript(proxyHost, site, gen) {
     // 活动 / 语言弹窗全部重弹。它们不含登录态，跨账号留着无害；令牌、参与状态照旧清掉。
     var KEEP=/seen|shown|showed|hasChosen/i;
     function wipeForNewTicket(){keys().forEach(function(k){if(!KEEP.test(k))base.removeItem(NS+k);});}
-    if(base.getItem("__mp_gen")!==GEN){wipeForNewTicket();base.setItem("__mp_gen",GEN);}
+    if(base.getItem(GEN_KEY)!==GEN){wipeForNewTicket();base.setItem(GEN_KEY,GEN);}
     function m(f){return {value:f,writable:true,configurable:true};}
     var api=Object.create(Storage.prototype,{
       getItem:m(function(k){return base.getItem(NS+k);}),
@@ -952,8 +1031,20 @@ function buildClientScript(proxyHost, site, gen) {
   // 拼成本代理自己的主机名的话，浏览器会绕过门户直连一个它根本连不上的地址。
   // 页面加载那一刻取一次：之后的 pushState 由门户自己的钩子维持前缀不变。
   var EXT=(location.pathname.match(new RegExp(${JSON.stringify(PORTAL_PREFIX_RE.source)}))||[""])[0];
-  var ROOT=location.host+EXT+BASE;
+  var PFX=EXT+MOUNT,ROOT=location.host+PFX;
   var RE=new RegExp(${JSON.stringify(site.reSrc)},"i");
+  function under(p,pre){return p===pre||p.indexOf(pre+"/")===0;}
+  // 本源上的地址补回挂载点：页面（Next 的 pushState / RSC 请求 / location.assign）以为自己在
+  // 上游根路径上，拼出来的都是 /item/xxx，不补就离开了本账号的 Cookie 路径。
+  // 经门户打开时只动门户前缀底下的（门户自己的 /api/... 不能碰），根相对的由门户先折进来。
+  function fixLocal(u,input){
+    if(!MOUNT||!/^(https?|wss?):$/.test(u.protocol)) return input;
+    var p=u.pathname;
+    if(under(p,PFX)) return input;
+    if(EXT){ if(!under(p,EXT)) return input; p=p.slice(EXT.length)||"/"; }
+    if(BASE&&under(p,BASE)) p=p.slice(BASE.length)||"/";
+    return u.protocol+"//"+u.host+PFX+p+u.search+u.hash;
+  }
   // /_next/static/ 直连 CDN（服务端 STATIC_ASSET_RE 的同一口径），运行时插入的 script/link
   // 也得摘掉 crossorigin，否则 CDN 的 CORS 不放行本代理的源。
   var STATIC_RE=new RegExp(${JSON.stringify(STATIC_ASSET_RE.source)});
@@ -961,7 +1052,7 @@ function buildClientScript(proxyHost, site, gen) {
   function toProxy(input){
     try{
       var u=new URL(input, location.href);
-      if(u.hostname===PROXY) return input;
+      if(u.host===location.host) return fixLocal(u,input);
       if(!RE.test(u.hostname)) return input;
       if(u.protocol==="ws:"||u.protocol==="wss:")
         return (location.protocol==="https:"?"wss:":"ws:")+"//"+ROOT+"/__pws__/"+u.hostname+u.pathname+u.search;
@@ -972,7 +1063,8 @@ function buildClientScript(proxyHost, site, gen) {
   window.fetch=function(input,init){
     try{
       if(typeof input==="string") input=toProxy(input);
-      else if(input&&input.url) input=new Request(toProxy(input.url),input);
+      else if(input instanceof URL) input=toProxy(input.href);
+      else if(input&&input.url){ var nu=toProxy(input.url); if(nu!==input.url) input=new Request(nu,input); }
     }catch(e){}
     return _fetch.call(this,input,init);
   };
@@ -1015,6 +1107,62 @@ function buildClientScript(proxyHost, site, gen) {
       set:function(v){ if(!isStatic(this.getAttribute("src")||this.getAttribute("href")||"")) d.set.call(this,v); }
     });
   });
+  if(!MOUNT) return;
+  // 以下只在挂载点下（账号槽位 / 子路径）需要：让页面始终留在本账号的路径里。
+  // Next 用 pushState/replaceState 改地址栏（地址是上游路径），补回前缀
+  ["pushState","replaceState"].forEach(function(n){
+    var o=history[n];
+    history[n]=function(s,t,url){ if(url!=null&&url!==""){ try{ url=toProxy(String(url)); }catch(e){} } return o.call(this,s,t,url); };
+  });
+  // 整页跳转（location.assign / href= / replace）改不到调用方，交给 Navigation API 拦下来换地址。
+  // 带表单体的不拦（换地址会丢掉请求体），由服务端按 Referer 307 回来。
+  try{
+    if(window.navigation) navigation.addEventListener("navigate",function(e){
+      try{
+        if(!e.cancelable||e.hashChange||e.formData||e.navigationType==="traverse") return;
+        var d=e.destination.url,f=toProxy(d);
+        if(f===d) return;
+        e.preventDefault();
+        if(e.navigationType==="replace") location.replace(f); else location.assign(f);
+      }catch(x){}
+    });
+  }catch(e){}
+  // 页面脚本写的 Cookie 一律落在本挂载点：写到 / 下的话对所有账号可见，会被带给别的账号的上游
+  try{
+    var cd=Object.getOwnPropertyDescriptor(Document.prototype,"cookie");
+    if(cd&&cd.set) Object.defineProperty(Document.prototype,"cookie",{
+      configurable:true, enumerable:cd.enumerable,
+      get:function(){ return cd.get.call(this); },
+      set:function(v){ cd.set.call(this,String(v).replace(/;\\s*(path|domain)\\s*=[^;]*/gi,"")+"; path="+PFX); }
+    });
+  }catch(e){}
+  // Cookie Store API 绕过 document.cookie（Datadog 等用它），同样收进本挂载点
+  try{
+    var CS=window.CookieStore&&CookieStore.prototype;
+    if(CS) ["set","delete"].forEach(function(n){
+      var o=CS[n];
+      CS[n]=function(a,b){
+        var opt=typeof a==="string"?(n==="set"?{name:a,value:b}:{name:a}):Object.assign({},a);
+        delete opt.domain; opt.path=PFX;
+        return o.call(this,opt);
+      };
+    });
+  }catch(e){}
+  if(!SLOT) return;
+  // IndexedDB / BroadcastChannel 也按源共享：煤炉的 auth-sdk 把 DPoP 密钥放在 IndexedDB、
+  // 登录态变化经 BroadcastChannel 通知别的标签页，同时开着的两个账号会互相踩。名字都加上槽位。
+  var SNS="__mpa:"+SLOT+":";
+  try{
+    var IP=IDBFactory.prototype,_io=IP.open,_idel=IP.deleteDatabase;
+    IP.open=function(n){ arguments[0]=SNS+n; return _io.apply(this,arguments); };
+    IP.deleteDatabase=function(n){ arguments[0]=SNS+n; return _idel.apply(this,arguments); };
+  }catch(e){}
+  try{
+    var _BC=window.BroadcastChannel;
+    if(_BC){ var BC=function(n){ return new _BC(SNS+n); }; BC.prototype=_BC.prototype; window.BroadcastChannel=BC; }
+  }catch(e){}
+  // Service Worker 的作用域是整个源，装上就会拦下所有账号的请求
+  try{ if(navigator.serviceWorker) navigator.serviceWorker.register=function(){ return Promise.reject(new Error("service worker disabled by proxy")); }; }catch(e){}
 })();
 `;
 }
@@ -1024,12 +1172,14 @@ function escapeReg(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// 同名取第一条：浏览器按 Path 由长到短排，第一条就是本槽位的那份（旧版根路径上残留的排在后面）。
 function parseCookies(req) {
   const out = {};
   for (const part of (((req.headers && req.headers.cookie) || "").split(";"))) {
     const i = part.indexOf("=");
     if (i === -1) continue;
-    out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+    const k = part.slice(0, i).trim();
+    if (!(k in out)) out[k] = part.slice(i + 1).trim();
   }
   return out;
 }

@@ -94,15 +94,17 @@ async def inject_cookies(body: InjectCookiesBody):
         )
 
     token = secrets.token_urlsafe(24)
+    # 每个账号一个槽位（同一账号重复点只是换掉自己那份），几个账号可同时开着
+    slot = body.account_key
     try:
-        register_injection(token, cookies, site=site)
+        register_injection(token, cookies, site=site, slot=slot)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"Cookie 访问失败: {exc}") from exc
 
     # 代理经 nginx 以独立域名发布时，前端「当前主机名 + 代理端口」那套拼法失效
     # （SPA 与代理是两个源），改由后端给出完整地址。未配置则为空串，前端沿用旧拼法。
     base = proxy_public_base()
-    path = boot_path(token)
+    path = boot_path(token, slot)
 
     return {
         "success": True,

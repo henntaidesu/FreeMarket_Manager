@@ -1504,9 +1504,29 @@ Three self-contained features that are easy to miss because nothing else depends
   its token with `new StorageEvent({storageArea: localStorage})`, which otherwise throws and skips
   `signIn=true`: header stuck loading on the first visit until a reload),
   and marketplace JS no longer sees the SPA's keys. Works whether the portal's storage wrapper ends up
-  inside or outside this one. IndexedDB is left alone (Mercari's `auth-sdk` there only holds the DPoP
-  key pair; through the portal IndexedDB is shared by every card). The button is labelled
-  「Cookie 访问」.
+  inside or outside this one. The button is labelled 「直接访问」 (it used to be 「Cookie 访问」).
+  **Several accounts can be open at once: one path slot per account, `<BASE>/__acct/<slot>/…`**
+  (`splitMount`). Cookies are keyed by host, not port, so the only way to keep two logins apart on
+  one proxy origin is Cookie `Path`: the ticket, `__mp_site`, injected and upstream cookies all get
+  `Path=<BASE>/__acct/<slot>`. 直接访问 uses slot = `account_key` (`mercari_{id}`); proxy login uses a
+  throwaway `login-<hex>`; `boot_path(token, slot)` builds the URL, and a `/__boot` hit on the wrong
+  slot is 302'd to the right one without spending the token. Keeping the page *inside* its slot is
+  the hard part — the page believes it sits at the upstream root, so every root-relative URL would
+  leave the slot (403, no ticket there): the server prefixes root-relative `src/href/action` in HTML
+  and `Location`; the client script prefixes same-origin fetch/XHR (incl. `URL` objects, which Next's
+  RSC fetch passes), `pushState`/`replaceState`, full navigations via the Navigation API `navigate`
+  event, forces `document.cookie` / `cookieStore` writes to `path=<slot>` (Datadog writes via
+  `cookieStore`), and prefixes IndexedDB and `BroadcastChannel` names with the slot (Mercari's
+  `auth-sdk` keeps its DPoP key in IndexedDB and syncs login across tabs); Service Worker
+  registration is refused (its scope is the whole origin). Anything that still slips out unprefixed
+  is 307'd back by `slotFromReferer`. `Next-Url` has the slot stripped and a
+  `next-router-state-tree` containing `__acct` is dropped (same reason as the portal prefix).
+  Slot storage namespace is `__mpa:<slot>:` with gen key `__mpa_gen:<slot>` — deliberately not
+  under `__mp:`, which the legacy root mount wipes. `parseCookies` keeps the **first** of duplicate
+  names (browsers send the longest Path first), and a slot boot also expires same-named cookies at the
+  root path left by the old root mount. Requests without a slot still work as the old root mount.
+  Verified anonymously (two slots side by side, navigation, reload, `location.assign`); not yet with
+  two real logins, and Yahoo (pages router reads `location` for `asPath`) is untested under a slot.
   **`/__boot` writes only printable-ASCII cookies** (`asciiOrNull`); the rest are skipped. Yahoo's
   page scripts store raw Japanese in some cookies (search history and the like): written as-is,
   Node throws `ERR_INVALID_CHAR` and the whole boot becomes a 502, which Cloudflare replaces with

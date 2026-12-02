@@ -185,9 +185,16 @@ async def proxy_login_start(
 
     capture_id = secrets.token_urlsafe(24)
     token = secrets.token_urlsafe(24)
+    # 登录用一次性的独立槽位：从空白状态开始，也不会动到正在「直接访问」的账号
+    slot = f"login-{secrets.token_hex(4)}"
     try:
         await asyncio.to_thread(
-            register_login, token, site=platform, capture_id=capture_id, start_url=start_url
+            register_login,
+            token,
+            site=platform,
+            capture_id=capture_id,
+            start_url=start_url,
+            slot=slot,
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"代理登录启动失败: {exc}") from exc
@@ -204,7 +211,7 @@ async def proxy_login_start(
         "expires": time.time() + session_ttl_sec(),
     }
     base = proxy_public_base()
-    path = boot_path(token)
+    path = boot_path(token, slot)
     return {
         "success": True,
         "data": {

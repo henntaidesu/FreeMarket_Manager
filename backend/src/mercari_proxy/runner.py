@@ -167,13 +167,16 @@ def server_js_path() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.js")
 
 
-def boot_path(token: str) -> str:
+def boot_path(token: str, slot: str = "") -> str:
     """引导地址路径，**含子路径前缀**（前端结合 scheme + 主机名[:端口] 拼成完整 URL）。
 
     前缀必须在这里加上：对外基址那一项只存到域名为止，前端也只负责拼主机部分，
     漏掉前缀就会把 /__boot 打到 SPA 的路由兜底上，浏览器只得到一个空白页。
+    ``slot`` 非空时引导落在账号槽位 ``/__acct/<slot>`` 下（见 server.js），每个槽位的
+    登录态各自落在自己的 Cookie 路径上，多个账号可在同一浏览器里同时打开。
     """
-    return f"{base_path()}/__boot?token={token}"
+    mount = f"{base_path()}/__acct/{slot}" if slot else base_path()
+    return f"{mount}/__boot?token={token}"
 
 
 def _ensure_secret() -> str:
@@ -385,6 +388,7 @@ def register_injection(
     ttl_sec: int = 120,
     *,
     site: str = "mercari",
+    slot: str = "",
 ) -> None:
     """把一次性 token + Cookie 列表推送到 Node 进程内存（用户随后访问 /__boot 时写入浏览器）。
 
@@ -396,7 +400,7 @@ def register_injection(
     url = f"{proxy_scheme()}://127.0.0.1:{proxy_port()}/__inject"
     resp = requests.post(
         url,
-        json={"token": token, "cookies": cookies, "ttl_sec": ttl_sec, "site": site},
+        json={"token": token, "cookies": cookies, "ttl_sec": ttl_sec, "site": site, "slot": slot},
         headers={"x-internal-secret": _ensure_secret()},
         timeout=5,
         verify=False,  # 自签证书
@@ -411,6 +415,7 @@ def register_login(
     capture_id: str,
     start_url: str,
     ttl_sec: int = 120,
+    slot: str = "",
 ) -> None:
     """代理登录：推送一个**不带 Cookie** 的一次性 token。
 
@@ -428,6 +433,7 @@ def register_login(
             "site": site,
             "capture": capture_id,
             "start": start_url,
+            "slot": slot,
         },
         headers={"x-internal-secret": _ensure_secret()},
         timeout=5,
