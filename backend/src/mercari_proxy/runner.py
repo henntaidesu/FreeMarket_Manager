@@ -221,6 +221,43 @@ def _ping_identity() -> Optional[int]:
     return int(pid) if isinstance(pid, int) else None
 
 
+def _kill_orphan_proxies(js: str) -> List[int]:
+    """结束上次后端被强杀后遗留的 mercari-proxy（父进程已不在的 ``node <本 server.js>``）。
+
+    孤儿拿的是旧后端的密钥，对 /__ping 只会回 403，下面的验明正身永远过不去，
+    而用户在界面上只能看到报错、无从下手。父进程还活着的（例如同一份代码另起的后端）不碰。
+    Windows 的 pid 会复用：父 pid 指向的进程若晚于子进程创建，那也不是它真正的父进程。
+    """
+    try:
+        import psutil
+    except ImportError:
+        return []
+    target = os.path.normcase(os.path.abspath(js))
+    killed: List[int] = []
+    # 只预取 name：一次性取全体进程的 cmdline 在 Windows 上要近 20 秒，会把启动整段拖住。
+    for p in psutil.process_iter(["name"]):
+        try:
+            if not (p.info["name"] or "").lower().startswith("node"):
+                continue
+            args = p.cmdline()
+            if not any(os.path.normcase(os.path.abspath(a)) == target for a in args[1:]):
+                continue
+            try:
+                parent = psutil.Process(p.ppid())
+                if parent.create_time() <= p.create_time():
+                    continue  # 父进程还在
+            except psutil.NoSuchProcess:
+                pass
+            p.kill()
+            p.wait(timeout=5)
+            killed.append(p.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired, OSError):
+            continue
+    if killed:
+        log.warning("已结束遗留的 mercari-proxy 孤儿进程: %s", killed)
+    return killed
+
+
 def is_running() -> bool:
     return _proc is not None and _proc.poll() is None
 
@@ -248,6 +285,8 @@ def start_proxy() -> Dict[str, Any]:
     js = server_js_path()
     if not os.path.isfile(js):
         return {"started": False, "error": f"找不到 server.js: {js}"}
+
+    _kill_orphan_proxies(js)
 
     port = proxy_port()
     host = bind_host()
@@ -315,7 +354,7 @@ def start_proxy() -> Dict[str, Any]:
             "error": (
                 f"{host}:{port} 的环回地址上应答的不是本次拉起的 mercari-proxy"
                 f"（期望 pid {own_pid}，实际 {stale_pid or '无法识别，多为旧版本进程'}）。"
-                "这通常是上次后端未正常退出遗留的 node 进程仍占着 127.0.0.1。"
+                "这通常是另一个仍在运行的后端拉起的 node 进程占着该端口。"
                 "请结束残留的 node 进程后重试，或用 MERCARI_PROXY_PORT 换一个端口。"
             ),
         }

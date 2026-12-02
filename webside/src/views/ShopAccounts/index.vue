@@ -58,21 +58,13 @@
                   :loading="browserLoadingKeys.has(browserKeyFor(row.id))"
                   @click="openBrowserForSavedAccount(row)"
                 >{{ t('mercariAccounts.openBrowser') }}</el-button>
-                <!-- 同步数据走任务队列：提交即返回，同步锁被占用时由队列排队，不再禁用按钮 -->
-                <el-tooltip
-                  :disabled="row.status === 'active'"
-                  :content="t('mercariAccounts.syncDataDisabledHint')"
-                  placement="top"
-                >
-                  <span>
-                    <el-button
-                      size="small"
-                      type="success"
-                      :disabled="row.status !== 'active' || !$can('shop-accounts:sync')"
-                      @click="openSyncDataDialog(row)"
-                    >{{ t('mercariAccounts.syncData') }}</el-button>
-                  </span>
-                </el-tooltip>
+                <el-button
+                  v-if="$can('shop-accounts:browser')"
+                  size="small"
+                  type="success"
+                  :loading="cookieInjectKeys.has(browserKeyFor(row.id))"
+                  @click="injectCookieForAccount(row)"
+                >{{ t('mercariAccounts.cookieInject') }}</el-button>
                 <el-button size="small" @click="openEdit(row)">{{ t('common.edit') }}</el-button>
               </div>
             </el-card>
@@ -374,13 +366,22 @@
               :loading="proxyLoginState?.purpose === 'web' && proxyLoginState?.accountId === form.id"
               @click="proxyReloginAccount"
             >{{ t('mercariAccounts.proxyRelogin') }}</el-button>
-            <el-button
-              v-if="form.id && $can('shop-accounts:browser')"
-              type="warning"
-              plain
-              :loading="cookieInjectKeys.has(browserKeyFor(form.id))"
-              @click="injectCookieForAccount(form)"
-            >{{ t('mercariAccounts.cookieInject') }}</el-button>
+            <!-- 同步数据走任务队列：提交即返回，同步锁被占用时由队列排队，不再禁用按钮 -->
+            <el-tooltip
+              v-if="form.id && $can('shop-accounts:sync')"
+              :disabled="form.status === 'active'"
+              :content="t('mercariAccounts.syncDataDisabledHint')"
+              placement="top"
+            >
+              <span>
+                <el-button
+                  type="success"
+                  plain
+                  :disabled="form.status !== 'active'"
+                  @click="openSyncDataDialog(form)"
+                >{{ t('mercariAccounts.syncData') }}</el-button>
+              </span>
+            </el-tooltip>
             <template v-if="!form.id">
               <el-button
                 plain

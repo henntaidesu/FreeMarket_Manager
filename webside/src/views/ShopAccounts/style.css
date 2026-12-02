@@ -363,10 +363,6 @@
     min-width: 0;
     margin-left: 0;
   }
-  /* 同步数据按钮外面套着 el-tooltip 的 <span>，它才是这里的弹性项 */
-  .card-actions > span :deep(.el-button) {
-    width: 100%;
-  }
   .card-col {
     margin-bottom: 12px;
   }

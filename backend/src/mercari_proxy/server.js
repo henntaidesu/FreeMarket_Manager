@@ -747,11 +747,19 @@ function resolveTarget(rel, site) {
   return { upstreamHost: site.host, upstreamPath: rel };
 }
 
+// Next 的 /_next/static/ 是公开、不可变、不认登录态的构建产物，原样留给浏览器直连 CDN。
+// 改写它会让页面卡死在未水合（一片空白、不报错）：Turbopack 运行时用「加载时的 URL」与
+// 「chunk 执行时 <script> 的 src 属性」作同一个键，Next 按原始绝对地址请求 chunk，
+// 而执行时属性已是 /__p/...，两边永远对不上。直连 CDN 需要摘掉 crossorigin（CDN 的 CORS
+// 不放行本代理的源），见 injectAndRewriteHtml 与注入脚本。
+const STATIC_ASSET_RE = /^\/_next\/static\//;
+
 function toProxyUrl(absUrl, proxyHost, site) {
   try {
     const u = new URL(absUrl);
     if (u.hostname === proxyHost) return absUrl;
     if (!site.re.test(u.hostname)) return absUrl;
+    if (STATIC_ASSET_RE.test(u.pathname)) return absUrl;
     // 根相对 <BASE>/__p/...：直连时落在本代理的源上（没有 mixed-content）；经门户打开时
     // 门户会把 HTML 属性与 Location 里的根相对地址折到当前上游（本代理）底下。
     // 写成 //host 的话要靠门户认出这个主机名，localhost 这种不带点的名字它不认。
@@ -836,6 +844,11 @@ function rewriteLocation(h, upstreamHost, proxyHost, site) {
 
 // ---------------- HTML 注入 + 属性改写 ----------------
 function injectAndRewriteHtml(html, proxyHost, site, gen) {
+  // 直连 CDN 的静态资源（见 STATIC_ASSET_RE）摘掉 crossorigin：带着它浏览器要做 CORS 校验，
+  // 而 CDN 只放行市集自己的源，本代理的源会被整条拦下（CSS / JS 全挂）。
+  html = html.replace(/<(?:script|link)\b[^>]*>/gi, (tag) =>
+    /\/_next\/static\//.test(tag) ? tag.replace(/\s+crossorigin(?:\s*=\s*("|')[^"']*\1)?/gi, "") : tag
+  );
   html = html.replace(/\b(src|href)\s*=\s*("|')(.*?)\2/gi, (full, attr, q, val) => {
     let nv = val;
     if (/^https?:\/\//i.test(val)) nv = toProxyUrl(val, proxyHost, site);
@@ -880,7 +893,12 @@ function buildClientScript(proxyHost, site, gen) {
   function nsStorage(base){
     function keys(){var o=[];for(var i=0;i<base.length;i++){var k=base.key(i);if(k!==null&&k.indexOf(NS)===0)o.push(k.slice(NS.length));}return o;}
     function wipe(){keys().forEach(function(k){base.removeItem(NS+k);});}
-    if(base.getItem("__mp_gen")!==GEN){wipe();base.setItem("__mp_gen",GEN);}
+    // 换票清空时留下「弹窗看过了 / 语言选过了」这类标记（hasSeenLanguageSwitchModal、
+    // mercariDaysSeenDialogPromotionName、showedAutoLikePopup…），否则每次 Cookie 访问都像新访客，
+    // 活动 / 语言弹窗全部重弹。它们不含登录态，跨账号留着无害；令牌、参与状态照旧清掉。
+    var KEEP=/seen|shown|showed|hasChosen/i;
+    function wipeForNewTicket(){keys().forEach(function(k){if(!KEEP.test(k))base.removeItem(NS+k);});}
+    if(base.getItem("__mp_gen")!==GEN){wipeForNewTicket();base.setItem("__mp_gen",GEN);}
     function m(f){return {value:f,writable:true,configurable:true};}
     var api=Object.create(Storage.prototype,{
       getItem:m(function(k){return base.getItem(NS+k);}),
@@ -899,6 +917,7 @@ function buildClientScript(proxyHost, site, gen) {
       defineProperty:function(t,k,d){if(typeof k!=="symbol"&&"value" in d)base.setItem(NS+k,d.value);return true;}
     });
   }
+  var viewToBase=new Map(),baseToView=new Map();
   ["localStorage","sessionStorage"].forEach(function(name){
     try{
       var owner=Object.prototype.hasOwnProperty.call(window,name)?window:Window.prototype;
@@ -907,15 +926,38 @@ function buildClientScript(proxyHost, site, gen) {
       var base=d.get.call(window);
       if(!base) return;
       var view=nsStorage(base);
+      viewToBase.set(view,base);baseToView.set(base,view);
       Object.defineProperty(window,name,{configurable:true,enumerable:d.enumerable,get:function(){return view;}});
     }catch(e){}
   });
+  // 包装出来的 view 不是浏览器认的 Storage：new StorageEvent({storageArea: localStorage}) 会直接抛错。
+  // 煤炉存登录令牌时正是这么派发的，一抛就跳过了后面的 signIn=true——首次打开右上角停在加载态、
+  // 刷新才出来。构造时换回真身，读 storageArea 时再换回 view，页面里的 === localStorage 比较照常成立。
+  try{
+    var _SE=window.StorageEvent;
+    if(_SE&&viewToBase.size){
+      var SE=function(type,init){
+        if(init&&viewToBase.has(init.storageArea)){var o={};for(var k in init)o[k]=init[k];o.storageArea=viewToBase.get(init.storageArea);init=o;}
+        return Reflect.construct(_SE,[type,init],new.target||SE);
+      };
+      SE.prototype=_SE.prototype;
+      Object.setPrototypeOf(SE,_SE);
+      Object.defineProperty(_SE.prototype,"constructor",{value:SE,configurable:true,writable:true});
+      window.StorageEvent=SE;
+      var sa=Object.getOwnPropertyDescriptor(_SE.prototype,"storageArea");
+      if(sa&&sa.get&&sa.configurable) Object.defineProperty(_SE.prototype,"storageArea",{configurable:true,enumerable:sa.enumerable,get:function(){var a=sa.get.call(this);return baseToView.get(a)||a;}});
+    }
+  }catch(e){}
   // 经门户打开时，本代理在浏览器里挂在门户的那段前缀底下；地址要拼在它后面，
   // 拼成本代理自己的主机名的话，浏览器会绕过门户直连一个它根本连不上的地址。
   // 页面加载那一刻取一次：之后的 pushState 由门户自己的钩子维持前缀不变。
   var EXT=(location.pathname.match(new RegExp(${JSON.stringify(PORTAL_PREFIX_RE.source)}))||[""])[0];
   var ROOT=location.host+EXT+BASE;
   var RE=new RegExp(${JSON.stringify(site.reSrc)},"i");
+  // /_next/static/ 直连 CDN（服务端 STATIC_ASSET_RE 的同一口径），运行时插入的 script/link
+  // 也得摘掉 crossorigin，否则 CDN 的 CORS 不放行本代理的源。
+  var STATIC_RE=new RegExp(${JSON.stringify(STATIC_ASSET_RE.source)});
+  function isStatic(v){try{var u=new URL(v,location.href);return RE.test(u.hostname)&&STATIC_RE.test(u.pathname);}catch(e){return false;}}
   function toProxy(input){
     try{
       var u=new URL(input, location.href);
@@ -948,12 +990,31 @@ function buildClientScript(proxyHost, site, gen) {
       Object.defineProperty(K.prototype,prop,{
         configurable:true, enumerable:d.enumerable,
         get:function(){ return d.get.call(this); },
-        set:function(v){ d.set.call(this,toProxy(v)); }
+        set:function(v){ d.set.call(this,elemUrl(this,v)); }
       });
     });
   });
   var _setAttr=Element.prototype.setAttribute;
-  Element.prototype.setAttribute=function(n,v){ if(n==="src"||n==="href") v=toProxy(v); return _setAttr.call(this,n,v); };
+  var _rmAttr=Element.prototype.removeAttribute;
+  function elemUrl(el,v){
+    if(isStatic(v)){ _rmAttr.call(el,"crossorigin"); return v; }
+    return toProxy(v);
+  }
+  Element.prototype.setAttribute=function(n,v){
+    var ln=String(n).toLowerCase();
+    if(ln==="src"||ln==="href") v=elemUrl(this,v);
+    else if(ln==="crossorigin"&&isStatic(this.getAttribute("src")||this.getAttribute("href")||"")) return;
+    return _setAttr.call(this,n,v);
+  };
+  [HTMLScriptElement,HTMLLinkElement].forEach(function(K){
+    var d=Object.getOwnPropertyDescriptor(K.prototype,"crossOrigin");
+    if(!d||!d.set) return;
+    Object.defineProperty(K.prototype,"crossOrigin",{
+      configurable:true, enumerable:d.enumerable,
+      get:function(){ return d.get.call(this); },
+      set:function(v){ if(!isStatic(this.getAttribute("src")||this.getAttribute("href")||"")) d.set.call(this,v); }
+    });
+  });
 })();
 `;
 }

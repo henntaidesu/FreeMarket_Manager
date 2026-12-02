@@ -1496,7 +1496,13 @@ Three self-contained features that are easy to miss because nothing else depends
   page script runs whenever the ticket changed — every `/__boot` signs a new ticket (random segment),
   and the page gets a hash of it as `GEN` (never the ticket itself: it is HttpOnly), compared with
   `__mp_gen`. The namespace matters through the portal, where that storage is the portal's
-  per-(user, card) slice **shared with this SPA** (its JWT lives there): only `__mp:` keys are wiped,
+  per-(user, card) slice **shared with this SPA** (its JWT lives there): only `__mp:` keys are wiped
+  — except "already seen" flags (`KEEP` = /seen|shown|showed|hasChosen/i, e.g.
+  `mercariDaysSeenDialogPromotionName`, `hasSeenLanguageSwitchModal`), or every Cookie 访问 replays
+  every campaign / language popup as for a new visitor,
+  (the wrapped view is not a real `Storage`, so the script also patches `StorageEvent` — Mercari saves
+  its token with `new StorageEvent({storageArea: localStorage})`, which otherwise throws and skips
+  `signIn=true`: header stuck loading on the first visit until a reload),
   and marketplace JS no longer sees the SPA's keys. Works whether the portal's storage wrapper ends up
   inside or outside this one. IndexedDB is left alone (Mercari's `auth-sdk` there only holds the DPoP
   key pair; through the portal IndexedDB is shared by every card). The button is labelled
@@ -1571,6 +1577,16 @@ Three self-contained features that are easy to miss because nothing else depends
   check can't see this (nothing exits), so `start_proxy` now handshakes `/__ping` and compares the
   answering **pid** against the process it just spawned, aborting with both pids named when they
   differ. Never assume a listening port belongs to the process you just started.
+  **`/_next/static/` is never proxied** (`STATIC_ASSET_RE`, server-side attribute rewrite *and* the
+  client's element `src`/`href` hooks; `fetch`/XHR still proxy it): the browser loads those build
+  assets straight from the CDN, and `crossorigin` is stripped from those tags (HTML, `setAttribute`,
+  the `crossOrigin` setter) because the CDN's CORS only allows the marketplace's own origin. Proxying
+  them leaves Mercari's Turbopack build blank with no error: its runtime keys a chunk both by the URL
+  it requested (the original absolute CDN URL from the RSC payload) and by the executing `<script>`'s
+  `src` attribute, so a rewritten attribute never resolves the request and the page never hydrates.
+  Before spawning, `_kill_orphan_proxies` kills any `node <this server.js>` whose parent is gone
+  (pid-reuse checked via create_time) — an orphan holds the old backend's secret, so it 403s the
+  ping and the check above could never pass. One whose parent is alive is left alone.
   The self-signed cert already carries every local IPv4 in its SAN (`cert.py::_local_ips`), but it is
   generated **once** — if the host's IP later changes the browser shows a name-mismatch interstitial
   that has to be clicked through, or delete `backend/data/mercari_proxy/cert.pem`+`key.pem` to

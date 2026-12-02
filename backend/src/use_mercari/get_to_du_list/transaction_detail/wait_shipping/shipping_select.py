@@ -49,11 +49,30 @@ _GENERATE_SHIP_CODE_TEXTS = (
 # （m11980906575 实测）。按该商品煤炉カテゴリー的最后一级（如「グラフィックボード・グラボ・ビデオカード」）
 # 预填，取自 on_sale_items.category_name（售出后行被软删，照样读）；没有分类时回落到商品标题
 # （剥括号标签、按词截到 _ITEM_NAME_MAX_LEN）。
+# 前端虽无上限，服务器有：填 20 字的「グラフィックボード・グラボ・ビデオカード」时 8 次发行全部没出码，
+# 11 字的「ぬいぐるみ・マスコット」成功（同尺寸 / 同セブン-イレブン / 同账号）。确切上限未实测，
+# 按雅虎送り状品名的 17 字取；分类名只取「・」前第一段（「グラフィックボード」）。
 _ITEM_NAME_INPUT = 'input[name="itemName"]'
-_ITEM_NAME_MAX_LEN = 30
+_ITEM_NAME_MAX_LEN = 17
 _ITEM_NAME_TAG_RE = re.compile(r"[【＜<\[［《〈][^】＞>\]］》〉]*[】＞>\]］》〉]")
 
-# 发码失败时读表单上的报错文案，带进任务错误里（不然只看得到「没拿到码」）
+# 服务器拒绝发行时只弹一个几秒后消失的 snackbar：点「発行」前先挂 MutationObserver 记下它的文案
+_WATCH_SNACKBAR_JS = """
+() => {
+  window.__fmmSnackbars = [];
+  const grab = () => {
+    for (const el of document.querySelectorAll('[data-testid="snackbar"]')) {
+      const t = (el.innerText || '').trim();
+      if (t && !window.__fmmSnackbars.includes(t)) window.__fmmSnackbars.push(t);
+    }
+  };
+  if (window.__fmmSnackbarObserver) window.__fmmSnackbarObserver.disconnect();
+  window.__fmmSnackbarObserver = new MutationObserver(grab);
+  window.__fmmSnackbarObserver.observe(document.body, {childList: true, subtree: true, characterData: true});
+}
+"""
+
+# 发码失败时读表单上的报错文案 + 期间出现过的 snackbar，带进任务错误里（不然只看得到「没拿到码」）
 _FORM_ERRORS_JS = """
 () => {
   const root = document.querySelector('[data-testid="pre-shipping-slip-registration"]') || document.body;
@@ -62,9 +81,16 @@ _FORM_ERRORS_JS = """
     const t = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('name') || '').trim();
     if (t && !out.includes(t)) out.push(t);
   }
+  for (const t of (window.__fmmSnackbars || [])) if (!out.includes(t)) out.push(t);
   return out.slice(0, 10);
 }
 """
+
+
+def _short_category_name(category: str) -> str:
+    """分类名只取「・」前第一段，再截到 _ITEM_NAME_MAX_LEN。"""
+    head = (category or "").split("・")[0].strip()
+    return head[:_ITEM_NAME_MAX_LEN].strip()
 
 
 def _suggest_item_name(title: str) -> str:
@@ -99,7 +125,7 @@ async def _fill_item_name(page: Any, item_id: str, title: str) -> None:
     except Exception as exc:
         log.debug("[shipping] 读取商品名输入框失败: %s", exc)
         return
-    name = _leaf_category_name(item_id) or _suggest_item_name(title)
+    name = _short_category_name(_leaf_category_name(item_id)) or _suggest_item_name(title)
     if not name:
         raise RuntimeError("交易页要求填写「商品名」，但查不到该商品的分类与标题")
     await inp.first.fill(name)
@@ -254,6 +280,10 @@ async def _click_generate_ship_code(
     await _fill_item_name(page, item_id, item_name)
 
     report("generate_ship_code", "正在生成发送用二维码…")
+    try:
+        await page.evaluate(_WATCH_SNACKBAR_JS)
+    except Exception as exc:
+        log.debug("[shipping] 挂 snackbar 监听失败: %s", exc)
     clicked = False
     for text in _GENERATE_SHIP_CODE_TEXTS:
         btn = page.get_by_role("button", name=text)
