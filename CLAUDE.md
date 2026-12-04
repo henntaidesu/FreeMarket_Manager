@@ -499,6 +499,13 @@ is the single lookup used by the listing dispatcher.
   sheet. Yahoo's helper returns the label it actually hit and the level's item count — position
   clicking cannot self-validate, so that read-back is what makes a misconfiguration diagnosable
   (`位置 N 超出范围（当前层共 M 项）`).
+- **A level may also be a category name** (`[7, "PCパーツ", "グラフィックボード・グラボ・ビデオカード"]`, mixed freely):
+  a digit-only level clicks by position as before, a text level clicks the option whose first line
+  matches (NFKC + whitespace-insensitive) and raises with the level's options when absent.
+  Mercari resolves name → position in `post_to_macket/_category_level.py` (shared by listing and
+  revise); Yahoo passes `name` into `_CATEGORY_NTH_JS`. `clean_level_text` (and the page's paste
+  handler) strips list numbering, Markdown links and `(→ jp.mercari.com)` so a pasted breadcrumb
+  list becomes one level per line.
 - Empty array = not configured. Yahoo 400s up front; **Mercari silently skips category selection**
   (pre-existing asymmetry, not fixed).
 - Positions have no upper bound; only ≥1 is enforced. A wrong value fails at listing time, loudly.

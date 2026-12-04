@@ -30,7 +30,7 @@ export default defineComponent({
       product_type: [{ required: true, message: t('system.productTypeRequired'), trigger: 'blur' }],
     }
 
-    /** 位置数组 → 「2 - 7 - 1」，与编辑弹层的连接符一致 */
+    /** 位置数组 → 「2 - PCパーツ - 1」，与编辑弹层的连接符一致 */
     function formatPositions(positions) {
       return (Array.isArray(positions) ? positions : []).join(' - ')
     }
@@ -61,11 +61,12 @@ export default defineComponent({
       return rows.value
     })
 
-    /** 录入框里可能有空串（正在加一级还没填），提交前滤掉 */
+    /** 录入框里可能有空串（正在加一级还没填），提交前滤掉；纯数字转位置，其余保留为分类名 */
     function cleanPositions(positions) {
       return (Array.isArray(positions) ? positions : [])
-        .map((v) => parseInt(String(v ?? '').trim(), 10))
-        .filter((n) => Number.isInteger(n) && n > 0)
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean)
+        .map((s) => (/^\d+$/.test(s) ? Math.max(1, parseInt(s, 10)) : s))
     }
 
     async function load() {

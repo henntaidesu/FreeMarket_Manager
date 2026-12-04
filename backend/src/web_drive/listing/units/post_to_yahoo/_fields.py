@@ -148,7 +148,14 @@ _CATEGORY_NTH_JS = (
     while (start < rows.length && skip.has(rows[start].label)) start += 1;
     const items = rows.slice(start);
     const labels = items.map((x) => x.label);
-    const pos = arg.pos;
+    // 按名称：在可选分类里找首行文案相同的那项（NFKC + 去空白后比较），换算成位置
+    const norm = (v) => String(v || '').normalize('NFKC').replace(/\\s+/g, '');
+    let pos = arg.pos;
+    if (arg.name) {
+      const want = norm(arg.name);
+      const idx = labels.findIndex((l) => norm(l) === want);
+      pos = idx >= 0 ? idx + 1 : null;
+    }
     if (!pos || pos < 1 || pos > items.length) {
       return { total: items.length, labels, skipped: start, label: null, clicked: false };
     }
@@ -160,7 +167,7 @@ _CATEGORY_NTH_JS = (
     leaf.click();
     return {
       total: items.length, labels, skipped: start,
-      label: items[pos - 1].label, clicked: true,
+      label: items[pos - 1].label, clicked: true, pos,
     };
 }"""
 )
@@ -337,16 +344,20 @@ async def _sheet_click(page: Any, name: str) -> bool:
 
 
 async def _category_sheet(
-    page: Any, walked: Sequence[str], *, pos: Optional[int] = None
+    page: Any, walked: Sequence[str], *, pos: Optional[int] = None, name: Optional[str] = None
 ) -> Optional[dict]:
-    """枚举（``pos=None``）或点击分类弹层里第 pos 个可选分类。
+    """枚举（``pos`` / ``name`` 都不给）或点击分类弹层里第 pos 个 / 名为 name 的可选分类。
 
     ``walked`` 是已选各级的文案，连同 ``CATEGORY_NON_OPTION_TEXTS`` 一起构成顶部要掐掉的
     面包屑行。返回 ``{total, labels, skipped, label, clicked}``，弹层没开则 None。
     """
     return await page.evaluate(
         _CATEGORY_NTH_JS,
-        {"pos": int(pos) if pos else None, "skip": [*CATEGORY_NON_OPTION_TEXTS, *walked]},
+        {
+            "pos": int(pos) if pos else None,
+            "name": name or None,
+            "skip": [*CATEGORY_NON_OPTION_TEXTS, *walked],
+        },
     )
 
 
@@ -530,13 +541,16 @@ async def set_price(page: Any, price: int, *, element_timeout_ms: int) -> None:
 
 async def select_category(
     page: Any,
-    positions: Sequence[int],
+    positions: Sequence[Any],
     *,
     element_timeout_ms: int,
     report: Any = None,
 ) -> List[str]:
-    """按配置的位置数组逐级点开分类，直到弹层关闭（选到叶子）。返回实际点到的各级文案。"""
-    positions = [int(p) for p in (positions or [])]
+    """按配置的位置数组逐级点开分类，直到弹层关闭（选到叶子）。返回实际点到的各级文案。
+
+    某一级是分类名文本时按名称点，数字仍按位置点，两种可混排。
+    """
+    positions = [p if isinstance(p, str) else int(p) for p in (positions or [])]
     if not positions:
         raise ValueError("未配置雅虎分类位置（商品类型映射里的「雅虎分类」）")
 
@@ -551,22 +565,27 @@ async def select_category(
         await page.wait_for_timeout(1200)
 
     walked: List[str] = []
-    for depth, pos in enumerate(positions, start=1):
+    for depth, level in enumerate(positions, start=1):
+        by_name = isinstance(level, str)
+        what = f"「{level}」" if by_name else f"第 {level} 项"
         if report:
-            report("category", f"正在选择雅虎分类第 {depth} 级（第 {pos} 项）…")
-        hit = await _category_sheet(page, walked, pos=pos)
+            report("category", f"正在选择雅虎分类第 {depth} 级（{what}）…")
+        hit = await _category_sheet(
+            page, walked, pos=None if by_name else level, name=level if by_name else None
+        )
         if not hit or not hit.get("clicked"):
             total = (hit or {}).get("total") or 0
             options = (hit or {}).get("labels") or []
+            reason = "未找到" if by_name else f"超出范围（当前层共 {total} 项）"
             raise ValueError(
-                f"雅虎分类第 {depth} 级的位置 {pos} 超出范围（当前层共 {total} 项）；"
+                f"雅虎分类第 {depth} 级的{what}{reason}；"
                 f"已走：{' > '.join(walked) or '（无）'}；"
                 f"当前可选（按位置顺序）：{'、'.join(options[:25])}"
             )
-        label = hit.get("label") or f"第{pos}项"
+        label = hit.get("label") or f"第{hit.get('pos')}项"
         walked.append(label)
-        log.info("[yahoo][category] 第 %s 级 pos=%s → 「%s」（共 %s 项，跳过 %s 行面包屑）",
-                 depth, pos, label, hit.get("total"), hit.get("skipped"))
+        log.info("[yahoo][category] 第 %s 级 %s → 「%s」（共 %s 项，跳过 %s 行面包屑）",
+                 depth, what, label, hit.get("total"), hit.get("skipped"))
         await page.wait_for_timeout(1200)
         if await _field_selected(page, LABEL_CATEGORY):
             await _wait_sheet_closed(page, timeout_ms=5000)

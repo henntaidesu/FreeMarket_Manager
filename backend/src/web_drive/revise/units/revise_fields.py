@@ -28,6 +28,7 @@ from ...listing.units.post_to_macket._constants import (
     SHIPPING_METHOD_CONFIRM_TEXT,
     SHIPPING_METHOD_ITEM_JA,
 )
+from ...listing.units.post_to_macket._category_level import resolve_category_pos
 from ...listing.units.post_to_macket.fields_shipping import (
     _click_shipping_method_by_text,
     _click_shipping_method_radio_by_xpath,
@@ -168,7 +169,7 @@ async def replace_photos(page: Any, local_paths: Sequence[str], *, timeout_ms: i
     return n
 
 
-async def select_category(page: Any, positions: Sequence[int], *, timeout_ms: int) -> List[str]:
+async def select_category(page: Any, positions: Sequence[Any], *, timeout_ms: int) -> List[str]:
     """「変更する」→ 按位置数组逐级点 ``#main > a[pos]`` → 末级后从 wizard 点回编辑页。
 
     位置数组与出品同一张映射表（``mercari_category_positions``），返回实际点到的各级文案，
@@ -178,7 +179,11 @@ async def select_category(page: Any, positions: Sequence[int], *, timeout_ms: in
         raise ValueError("类别位置数组为空")
     await _open_sub_page(page, "/sell/categories", timeout_ms=timeout_ms)
     walked: List[str] = []
-    for depth, pos in enumerate(positions, start=1):
+    for depth, level in enumerate(positions, start=1):
+        try:
+            pos = await resolve_category_pos(page, level, timeout_ms=timeout_ms)
+        except ValueError as exc:
+            raise RuntimeError(f"类别第 {depth} 级：{exc}（已选：{' > '.join(walked) or '无'}）") from exc
         loc = page.locator(f"xpath={CATEGORY_ITEM_XPATH_TPL.format(pos=int(pos))}").first
         try:
             await loc.wait_for(state="visible", timeout=timeout_ms)

@@ -5,7 +5,7 @@
 ``mapping_id`` 是纯内部主键（库存表按它引用商品类型），页面不展示、不可编辑，新增时自增。
 """
 
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from fastapi import HTTPException
 from pydantic import BaseModel as PydanticModel
@@ -20,17 +20,17 @@ from .....db_manage.models.system.product_type_category_mapping import (
 
 class MappingCreate(PydanticModel):
     product_type: str
-    #: 煤炉分类页逐级点第 N 个条目，如 [2, 7, 1]
-    mercari_category_positions: Optional[List[int]] = None
+    #: 煤炉分类页逐级点第 N 个条目，如 [2, 7, 1]；某级写分类名则按名称点
+    mercari_category_positions: Optional[List[Union[int, str]]] = None
     #: 雅虎分类弹层逐级点第 N 个条目，如 [8, 2, 5, 1]
-    yahoo_category_positions: Optional[List[int]] = None
+    yahoo_category_positions: Optional[List[Union[int, str]]] = None
     description: Optional[str] = None
 
 
 class MappingUpdate(PydanticModel):
     product_type: Optional[str] = None
-    mercari_category_positions: Optional[List[int]] = None
-    yahoo_category_positions: Optional[List[int]] = None
+    mercari_category_positions: Optional[List[Union[int, str]]] = None
+    yahoo_category_positions: Optional[List[Union[int, str]]] = None
     description: Optional[str] = None
 
 

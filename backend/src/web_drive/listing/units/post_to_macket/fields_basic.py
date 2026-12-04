@@ -10,6 +10,7 @@ from typing import Any, Callable, List, Optional, Sequence
 from ._constants import CATEGORY_ENTRY_TEXTS, CATEGORY_ITEM_XPATH_TPL, CONDITION_ENTRY_TEXTS, CONDITION_ITEM_JA, DEFAULT_ELEMENT_TIMEOUT_MS, SALE_AUCTION_DURATION_3H_XPATH, SALE_AUCTION_DURATION_NORMAL_XPATH, SALE_AUCTION_PRICE_XPATH, SALE_AUCTION_RADIO_LABELS, SALE_AUCTION_RADIO_XPATH, SALE_ELEMENT_TIMEOUT_MS, SALE_INSTANT_PRICE_XPATH, SALE_INSTANT_RADIO_LABELS, SALE_INSTANT_RADIO_XPATH
 from ._helpers import _click_by_texts, _js_click_radio_by_label, _react_fill_input_locator, _react_set_input
 from ._sell_wizard import _leave_sell_wizard_if_present
+from ._category_level import resolve_category_pos
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 
 async def _select_category(
     page: Any,
-    positions: Sequence[int],
+    positions: Sequence[Any],
     *,
     element_timeout_ms: int,
     page_load_timeout_ms: int,
@@ -44,7 +45,9 @@ async def _select_category(
     await page.wait_for_load_state("domcontentloaded", timeout=page_load_timeout_ms)
 
     # 按位置数组逐级点击
-    for depth, pos in enumerate(positions or [], start=1):
+    for depth, level in enumerate(positions or [], start=1):
+        # 文本级按名称找（找不到直接报错，不像数字级那样跳过——名字对不上就是配错了）
+        pos = await resolve_category_pos(page, level, timeout_ms=element_timeout_ms)
         xpath = CATEGORY_ITEM_XPATH_TPL.format(pos=pos)
         loc = page.locator(f"xpath={xpath}")
         try:

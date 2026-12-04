@@ -51,7 +51,7 @@ class PostToMarketBody(PydanticModel):
     # 可选：与 GET /listing/post-progress/{job_id} 配合展示当前步骤
     progress_job_id: Optional[str] = Field(default=None, max_length=128)
 
-def _get_category_positions(mapping_id: Optional[str], platform: str) -> List[int]:
+def _get_category_positions(mapping_id: Optional[str], platform: str) -> list:
     """该商品类型在指定平台的分类点选路径（逐级点第 N 项）；查不到返回空数组。"""
     if not mapping_id:
         return []

@@ -232,7 +232,7 @@ async def revise_mercari_item(
     shipping_duration: Optional[str] = None,
     shipping_from_area_id: Optional[str] = None,
     image_urls: Optional[Sequence[str]] = None,
-    category_positions: Optional[Sequence[int]] = None,
+    category_positions: Optional[Sequence[Any]] = None,
     condition: Optional[str] = None,
     shipping_method: Optional[str] = None,
     mgmt_inventory_id: Optional[int] = None,
@@ -291,7 +291,7 @@ async def revise_mercari_item(
     duration_val = (shipping_duration or "").strip() or None
     area_val = (shipping_from_area_id or "").strip() or None
 
-    positions_val = [int(p) for p in (category_positions or [])] or None
+    positions_val = [p if isinstance(p, str) else int(p) for p in (category_positions or [])] or None
     condition_val = (condition or "").strip() or None
     method_val = (shipping_method or "").strip() or None
 
