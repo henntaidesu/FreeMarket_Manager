@@ -14,6 +14,7 @@ const routes = [
     children: [
       { path: '', redirect: '/dashboard' },
       { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard/index.vue'), meta: { title: '系统概览', icon: 'Odometer' } },
+      { path: 'region-analysis', name: 'RegionAnalysis', component: () => import('@/views/RegionAnalysis/index.vue'), meta: { title: '地区分析', icon: 'MapLocation' } },
       { path: 'inventory', name: 'Inventory', component: () => import('@/views/Inventory/index.vue'), meta: { title: '库存管理', icon: 'Goods' } },
       { path: 'orders', name: 'Orders', component: () => import('@/views/Orders/index.vue'), meta: { title: '订单管理', icon: 'Tickets' } },
       { path: 'on-sale-items', name: 'OnSaleItems', component: () => import('@/views/OnSaleItems/index.vue'), meta: { title: '在售商品', icon: 'ShoppingBag' } },

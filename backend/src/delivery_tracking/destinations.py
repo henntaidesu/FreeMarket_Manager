@@ -122,6 +122,37 @@ def _trace_payload(trace: Dict[str, Any]) -> str:
     return json.dumps({k: trace.get(k) for k in keep}, ensure_ascii=False)
 
 
+def _accepted_at(events: List[Dict[str, Any]]) -> Optional[int]:
+    """履历里第一条带时刻的事件（引受 / 荷物受付）。"""
+    for ev in events:
+        if ev.get("at"):
+            return int(ev["at"])
+    return None
+
+
+def backfill_trace_fields(limit: int = 1000) -> int:
+    """``accepted_at`` / ``item_kind`` 上线前已入库的行：从存着的 trace_json 补上（纯本地解析，不发请求）。"""
+    db = DatabaseManager()
+    rows = db.execute_query(
+        "SELECT [id], [trace_json] FROM [delivery_destinations] "
+        "WHERE [accepted_at] IS NULL AND [trace_json] IS NOT NULL "
+        "ORDER BY [id] LIMIT ?",
+        (int(limit),),
+    )
+    for rid, text in rows or []:
+        try:
+            trace = json.loads(text) or {}
+        except (TypeError, ValueError):
+            trace = {}
+        # 解析不出时刻也写 0，免得每轮都捞到同一行；时效统计只认 > 0
+        db.execute_update(
+            "UPDATE [delivery_destinations] SET [accepted_at] = ?, [item_kind] = ? WHERE [id] = ?",
+            (_accepted_at(trace.get("events") or []) or 0,
+             str(trace.get("item_kind") or "")[:50] or None, rid),
+        )
+    return len(rows or [])
+
+
 def resolve_one(tracking_no: str, method_name: str) -> Optional[str]:
     """查一个号码并落库，返回都道府县（失败返回 None，不抛）。"""
     carrier = detect_carrier(shipping_method_name=method_name)
@@ -155,6 +186,8 @@ def resolve_one(tracking_no: str, method_name: str) -> Optional[str]:
         "municipality_code": office.get("municipality_code"),
         "municipality": office.get("municipality"),
         "delivered_at": trace.get("delivered_at"),
+        "accepted_at": _accepted_at(events),
+        "item_kind": str(trace.get("item_kind") or "")[:50] or None,
         "trace_json": _trace_payload(trace),
         "trace_status": str(trace.get("status") or "")[:100] or None,
     }
@@ -224,6 +257,7 @@ async def delivery_geo_loop() -> None:
     while True:
         wait = interval
         try:
+            await asyncio.to_thread(backfill_trace_fields)
             if await asyncio.to_thread(maybe_enqueue) >= batch_size():
                 wait = _BACKLOG_RECHECK_SEC
         except Exception:  # noqa: BLE001 循环不能死

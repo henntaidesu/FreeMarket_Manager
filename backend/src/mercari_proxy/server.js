@@ -706,8 +706,17 @@ function handleBoot(req, res, reqUrl, proxyHost, mt) {
   );
   const fresh = new Set(injected.map((c) => c.name));
 
+  const present = Object.keys(parseCookies(req)).map(asciiOrNull).filter(Boolean);
+  // 槽位引导时，根路径上的同名 Cookie（旧版根挂载留下的）也一并清掉：它们对所有槽位都可见，
+  // 留着会和本槽位的混在一起发给上游。
+  // 这些清除必须排在同名 Cookie 的写入**之前**：经门户时它把每条 Set-Cookie 的 Path 都改成
+  // 卡片路径，根路径与槽位路径落成同一条，排在后面的清除会把刚写的 __mp_site 删掉，
+  // 站点于是退回默认的煤炉——雅虎账号「直接访问」打开的就成了煤炉。
+  const rootClears = mt.slot ? present.map((name) => `${name}=; Path=${rootPath}; Max-Age=0`) : [];
+  const ownNames = new Set([SITE_COOKIE, SESSION_COOKIE, CAPTURE_COOKIE]);
+
   // 票据与路由位放第一批：后面哪一跳断了，至少会话本身是立住的。
-  const setCookies = [];
+  const setCookies = rootClears.filter((s) => ownNames.has(s.slice(0, s.indexOf("="))));
   setCookies.push(`${SITE_COOKIE}=${siteKey}; Path=${cookiePath}; SameSite=Lax${secure}`);
   // 注入会话票据。Max-Age 只是让浏览器到点自己扔掉，真正说了算的是签进票据里的 exp。
   const sessExp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
@@ -735,12 +744,9 @@ function handleBoot(req, res, reqUrl, proxyHost, mt) {
         `; Max-Age=${SESSION_TTL_SEC}; HttpOnly; SameSite=Lax${secure}`
     );
   }
-  for (const raw of Object.keys(parseCookies(req))) {
-    const name = asciiOrNull(raw);
-    if (!name) continue;
-    // 槽位引导时，根路径上的同名 Cookie（旧版根挂载留下的）也一并清掉：它们对所有槽位都可见，
-    // 留着会和本槽位的混在一起发给上游。
-    if (mt.slot) setCookies.push(`${name}=; Path=${rootPath}; Max-Age=0`);
+  // 其余根路径清除：注入的 Cookie 在最后才写，排在这里同样不会顶掉它们
+  setCookies.push(...rootClears.filter((s) => !ownNames.has(s.slice(0, s.indexOf("=")))));
+  for (const name of present) {
     if (fresh.has(name) || name === SITE_COOKIE || name === SESSION_COOKIE) continue;
     if (entry.capture && name === CAPTURE_COOKIE) continue;
     setCookies.push(`${name}=; Path=${cookiePath}; Max-Age=0`);

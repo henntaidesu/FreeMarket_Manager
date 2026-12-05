@@ -36,6 +36,7 @@ from .web_drive.API import router as web_drive_router
 from .on_sale_items.API import router as on_sale_items_router
 from .purchases.API import router as purchases_router
 from .orders.API import router as orders_router
+from .region_analysis.API import router as region_analysis_router
 from .inventory.API import router as inventory_router
 from .inventory.API import public_router as inventory_public_router
 from .inventory.API import series_router as inventory_series_router
@@ -95,7 +96,15 @@ def _page(*pages, reads_open=False):
 
 
 # 控制台：整页 KPI / 趋势 / 待处理 / 库存健康度 / 平台对比的一次性聚合
-router.include_router(dashboard_router, prefix="/dashboard", tags=["dashboard"], dependencies=_page("dashboard"))
+# 地区分析页也读这组的地图边界（/dashboard/geo-boundary）
+router.include_router(
+    dashboard_router, prefix="/dashboard", tags=["dashboard"], dependencies=_page("dashboard", "region-analysis"),
+)
+# 地区分析：围绕购入热点地图的销售 / 配送时效 / 商品偏好 / 趋势
+router.include_router(
+    region_analysis_router, prefix="/region-analysis", tags=["region-analysis"],
+    dependencies=_page("region-analysis"),
+)
 # 系统管理（含二级页面；各二级页面的页面权限在 system/API.py 里逐组挂）
 router.include_router(system_router, prefix="/system", tags=["system"], dependencies=_AUTH)
 router.include_router(product_types_router, prefix="/product-types", tags=["product-types"], dependencies=_AUTH)

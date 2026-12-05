@@ -9,6 +9,7 @@
  */
 export const MENU_ITEMS = [
   { path: '/dashboard', titleKey: 'layout.menu.dashboard', icon: 'Odometer' },
+  { path: '/region-analysis', titleKey: 'layout.menu.regionAnalysis', icon: 'MapLocation' },
   { path: '/inventory', titleKey: 'layout.menu.inventory', icon: 'Goods' },
   { path: '/orders', titleKey: 'layout.menu.orders', icon: 'Tickets' },
   { path: '/on-sale-items', titleKey: 'layout.menu.onSaleItems', icon: 'ShoppingBag' },

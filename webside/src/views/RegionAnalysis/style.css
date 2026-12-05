@@ -1,0 +1,98 @@
+/* 地区分析页：版式沿用系统概览（../Dashboard/style.css），这里只补本页独有的部分 */
+.ra-date {
+  width: 240px;
+}
+.ra-select {
+  width: 150px;
+}
+.ra-focus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #9ba8bf;
+}
+.ra-focus-sep {
+  color: #7f8da6;
+}
+.ra-focus-name.current {
+  color: #e6edf7;
+  font-weight: 600;
+}
+/* 本页 KPI 没有迷你走势，不用给它留底部空间 */
+.ra-kpi {
+  padding-bottom: 14px;
+}
+.ra-sub-title {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: #9ba8bf;
+}
+.ra-sub-title:first-child {
+  margin-top: 0;
+}
+.ra-tabs {
+  margin-top: 8px;
+}
+.ra-tabs :deep(.el-tabs__header) {
+  margin-bottom: 6px;
+}
+.ra-empty {
+  font-size: 12px;
+  color: #7f8da6;
+  padding: 6px 0;
+}
+.ra-rank-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: #e6edf7;
+  padding: 3px 0;
+}
+.ra-rank-no,
+.ra-rank-sub {
+  color: #7f8da6;
+  font-variant-numeric: tabular-nums;
+}
+.ra-rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ra-rank-val {
+  font-variant-numeric: tabular-nums;
+  min-width: 64px;
+  text-align: right;
+}
+.ra-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ra-item-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.ra-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ra-lift-high {
+  color: #3987e5;
+  font-weight: 600;
+}
+.ra-up {
+  color: #0ca30c;
+}
+.ra-down {
+  color: #d03b3b;
+}
+.ra-inner-grid {
+  margin-bottom: 0;
+}

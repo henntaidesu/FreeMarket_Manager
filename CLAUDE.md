@@ -357,6 +357,16 @@ Key tables in `backend/src/db_manage/models/`:
   （`office_registry.py`，代码 `jp:<局详情页 id>` 取自查询页「お問い合わせ窓口局」的「配達」行 / `yt:<营业所 JC>`；
   局详情页住所只请求一次），`municipalities.py` 按县内候选名最长前缀匹配出市区町村（政令市到区，代码 = N03_007；
   名称表 `_municipality_data.py`）。`delivery_destinations` 里的县 / 市区町村是写入时的快照，聚合不用 JOIN。
+  `accepted_at`（履历第一条 = 承运公司收件时刻）与 `item_kind`（日本郵便 履历上的种别）在查询时写入，旧行由循环里的
+  `backfill_trace_fields` 从 `trace_json` 本地补（解析不出时刻记 0）。配送时效一律 = `delivered_at − accepted_at`，
+  不用 `orders.shipped_at`（那是点发货通知的时刻，且约四成历史订单没有）。
+  **地区分析页**（`/#/region-analysis`，`use_web/region_analysis/`，`views/RegionAnalysis/`）围绕这张图：一个
+  `/summary` 接口返回地区指标（订单数 / 成交额 / 客单价 / 到手金额 / 平均送达，地图可切换着色）、配送时效（按方式的
+  平均 / 中位 / P90、天数分布、最慢 / 最快地区）、商品偏好（焦点地区的商品与商品类型，lift = 地区占比 ÷ 全国占比）、
+  月度趋势与较上一等长周期的增减。筛选复用订单页 `_build_list_filter`（平台 / 卖出账号 / 归属人，`status='done'` +
+  `purchase_time`）；按归属人时金额换成 `owner_amt_by_order` 的分账额、商品只算该归属人的明细行。地图点县 / 市区町村
+  = 焦点（`DeliveryMap.vue` 的 `focus` 事件），焦点只收窄指标卡与下面几块，地图本身始终全量。逐单拉回来在 Python 里聚合。
+  地图组件与系统概览共用，`/dashboard` 接口组的页面权限因此也列了 `region-analysis`。
   局有住所后用国土地理院的住所检索（`geocode.py`，去掉 〒 再逐级截掉番地重试，县名对得上才收）补 `lat`/`lng`，
   同一条任务在查完履历后顺带补历史局；网络失败不记 `geocoded_at`、下轮再试，查不到记 `geocode_error` 不再试。
   地图上的局是**位置气泡**（大小 = 订单数）——邮局 / 营业所的派送管辖范围没有公开数据，不画辖区。

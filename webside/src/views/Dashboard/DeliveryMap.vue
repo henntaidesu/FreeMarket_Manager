@@ -25,7 +25,7 @@
         <span class="dmap-rank-no">{{ i + 1 }}</span>
         <span class="dmap-rank-name">{{ r.name }}</span>
         <span class="dmap-rank-pref">{{ r.sub }}</span>
-        <span class="dmap-rank-count">{{ formatInt(r.count) }}</span>
+        <span class="dmap-rank-count">{{ formatValue(r.count) }}</span>
       </div>
     </div>
   </div>
@@ -56,7 +56,14 @@ echarts.use([MapChart, ScatterChart, GeoComponent, TooltipComponent, VisualMapCo
 
 const props = defineProps({
   geo: { type: Object, default: null },
+  /** 区域数值的显示格式（地区分析页切换指标时传入；默认整数千分位） */
+  formatValue: { type: Function, default: formatInt },
+  /** 色标是否从 0 起（计数 / 金额是；平均送达天数这类看相对快慢的指标传 false，从最小值起） */
+  zeroBased: { type: Boolean, default: true },
 })
+
+/** 下钻 / 返回 / 点选市区町村时通知外层当前焦点：{} = 全国；{ prefecture } ；{ prefecture, municipality_code, municipality } */
+const emit = defineEmits(['focus'])
 
 const { t } = useI18n()
 const isMobile = useIsMobile()
@@ -111,11 +118,11 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 function regionTooltip(p, labels) {
   const d = p.data
   const title = esc(labels[p.name] || p.name)
-  if (!d || !d.value) return `${title}<br/>0`
+  if (!d || d.value == null) return title
   const offices = (d.offices || [])
     .map((o) => `<div style="display:flex;justify-content:space-between;gap:12px"><span>${esc(o.office || '—')}</span><span>${formatInt(o.count)}</span></div>`)
     .join('')
-  return `<div style="font-weight:600;margin-bottom:4px">${title} · ${formatInt(d.value)}</div>${offices}`
+  return `<div style="font-weight:600;margin-bottom:4px">${title} · ${esc(props.formatValue(d.value))}</div>${offices}`
 }
 
 function officeTooltip(p) {
@@ -144,7 +151,9 @@ function bubbleData(shiftOkinawa) {
 }
 
 function buildOption({ mapKey, items, labels, country, view }) {
-  const max = Math.max(1, ...items.map((d) => d.value))
+  const vals = items.map((d) => d.value).filter((v) => v != null)
+  const max = Math.max(...vals, 0) || 1
+  const min = Math.min(...vals, max)
   return {
     tooltip: {
       ...tooltipStyle,
@@ -154,8 +163,9 @@ function buildOption({ mapKey, items, labels, country, view }) {
     visualMap: {
       type: 'continuous',
       seriesIndex: 0,
-      min: 0,
+      min: props.zeroBased ? 0 : min,
       max,
+      formatter: (v) => props.formatValue(v),
       left: 8,
       bottom: 8,
       itemWidth: 10,
@@ -241,17 +251,24 @@ function onRoam() {
 }
 
 async function onClick(params) {
-  if (pref.value || params.seriesType === 'scatter') return
+  if (params.seriesType === 'scatter') return
+  if (pref.value) {
+    const name = registered.get(`muni-${pref.value.code}`)?.names?.[params.name]
+    if (name) emit('focus', { prefecture: pref.value.name, municipality_code: params.name, municipality: name })
+    return
+  }
   // 县界图点的是县；市区町村图点的是行政代码，前两位就是县代码
   let code = registered.get(COUNTRY_MAP)?.codes?.[params.name]
   if (!code && detail.value && /^\d{5}$/.test(params.name || '')) code = params.name.slice(0, 2)
   if (!code) return
   const name = Object.entries(registered.get(COUNTRY_MAP)?.codes || {}).find(([, c]) => c === code)?.[0]
   pref.value = { code, name: name || code }
+  emit('focus', { prefecture: pref.value.name })
   await render()
 }
 
 function backToCountry() {
+  emit('focus', {})
   pref.value = null
   detail.value = false
   render()

@@ -38,6 +38,7 @@ from .db_manage import archive_view
 # 与前端 constants/menu.js 一一对应（不含隐藏页 x9 / DFD：它们不受角色控制）
 PAGE_KEYS = frozenset({
     "dashboard",
+    "region-analysis",
     "inventory",
     "orders",
     "on-sale-items",

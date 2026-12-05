@@ -13,6 +13,7 @@ export { default as http } from './http'
 
 export { authApi, roleApi } from './auth'
 export { dashboardApi } from './dashboard'
+export { regionAnalysisApi } from './regionAnalysis'
 export { categoryApi } from './categories'
 export { warehouseApi } from './warehouses'
 export { inboundShipmentApi } from './inbound_shipments'

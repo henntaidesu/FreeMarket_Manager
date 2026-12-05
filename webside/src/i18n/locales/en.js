@@ -97,6 +97,7 @@ export default {
     logoText: "FreeMarket Manager",
     menu: {
       dashboard: "System Overview",
+      regionAnalysis: "Region Analysis",
       inventory: "Inventory",
       orders: "Orders",
       onSaleItems: "On Sale",

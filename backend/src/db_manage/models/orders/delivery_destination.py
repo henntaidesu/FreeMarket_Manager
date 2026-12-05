@@ -35,6 +35,12 @@ class DeliveryDestinationModel(BaseModel):
             "municipality_code": {"type": "TEXT", "not_null": False, "default": None, "max_length": 10},
             "municipality": {"type": "TEXT", "not_null": False, "default": None, "max_length": 100},
             "delivered_at": {"type": "INTEGER", "not_null": False, "default": None},
+            # 承运公司收件时刻 = 履历第一条（引受 / 荷物受付）。配送时效 = delivered_at − accepted_at，
+            # 比 orders.shipped_at（卖家点发货通知的时刻，且约四成历史订单没有）准
+            "accepted_at": {"type": "INTEGER", "not_null": False, "default": None},
+            # 履历页上的商品种别（日本郵便：ゆうパケット / ゆうパック…；ヤマト 页面没有，留空）。
+            # 订单上的配送方式名多数只写「日本郵便」，按方式比时效得靠这一列
+            "item_kind": {"type": "TEXT", "not_null": False, "default": None, "max_length": 50},
             # 完整配送履历：查询成功时整份写入（events 全部条目 + 状态 + 查询页 URL），
             # 之后查询失败 / 号码过期都不会覆盖它——日本郵便 约 100 天后就查不到了，这是唯一留存
             "trace_json": {"type": "TEXT", "not_null": False, "default": None},
