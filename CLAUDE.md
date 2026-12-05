@@ -35,7 +35,7 @@ you have to follow, not something the code will stop you from breaking.
 
 - **Target file length: 500 lines.** Keep `.py` files under `backend/` at or below **500 lines**. When a module grows past this, prefer splitting it by feature — convert it into a package (a folder named after the module with an `__init__.py` that re-exports the public API so existing imports keep working) and group related functions into separate files. Keep shared helpers in a `_common`/`_helpers` module and group cohesive features into their own files (and subfolders when a feature spans several files).
 
-- **Exceeding 500 lines is allowed when splitting would hurt.** Some files are more readable whole — a single cohesive state machine, a long linear automation script, or a registry of related definitions. Don't split a file *just* to satisfy the number, and don't refactor an existing over-length file unless you're already changing it for another reason. Current over-length files (all deliberate): `db_manage/db_manager.py` (832), `use_mercari/get_to_du_list/transaction_detail/wait_shipping/ship_finalize.py` (592), `use_mercari/inventory_counters.py` (573), `use_mercari/inventory_batches.py` (542), `use_web/todos/units/todos_query.py` (532), `web_drive/listing/units/post_to_macket/post.py` (526), `web_drive/core/mitm_session.py` (506), `use_mercari/get_order/get_in_progress_order/get_order_info.py` (523). For **new** files, still aim under 500 — go over only deliberately.
+- **Exceeding 500 lines is allowed when splitting would hurt.** Some files are more readable whole — a single cohesive state machine, a long linear automation script, or a registry of related definitions. Don't split a file *just* to satisfy the number, and don't refactor an existing over-length file unless you're already changing it for another reason. Current over-length files (all deliberate): `db_manage/db_manager.py` (832), `use_mercari/get_to_du_list/transaction_detail/wait_shipping/ship_finalize.py` (592), `use_mercari/inventory_counters.py` (573), `use_mercari/inventory_batches.py` (542), `use_web/todos/units/todos_query.py` (532), `web_drive/listing/units/post_to_macket/post.py` (526), `web_drive/core/mitm_session.py` (506), `use_mercari/get_order/get_in_progress_order/get_order_info.py` (546). For **new** files, still aim under 500 — go over only deliberately.
 
   Re-check the list with:
   `find backend/src -name "*.py" -exec wc -l {} + | sort -rn | awk '$1>500'`
@@ -348,6 +348,17 @@ Key tables in `backend/src/db_manage/models/`:
   而是读时从 `notifications` 按商品归并（`use_web/todos/units/todos_price_offers.py`）：24 小时内无新请求、或
   处理到 `pending_count=0` 即算完成。雅虎的价格相談不缓存逐条状态，App API 回读无 PENDING 时补 `pending_count=0`。
 - **order_outbound_lines**: Line items for outbound shipments
+- **delivery_destinations / delivery_offices / geo_boundaries**: 系统概览「购入热点地图」。
+  `delivery_tracking/destinations.py` 后台循环对 `orders.status='done'` 且有运单号的订单逐件查邮局 / 黑猫公开履历：
+  **完整履历整份存进 `delivery_destinations.trace_json`**（日本郵便 只保留约 100 天，库里这份是唯一留存；之后查询失败 /
+  号码过期都不覆盖它，过期号码记满失败次数不再重试），取送达那条的局作为派送局。局进字典表 `delivery_offices`
+  （`office_registry.py`，代码 `jp:<局详情页 id>` 取自查询页「お問い合わせ窓口局」的「配達」行 / `yt:<营业所 JC>`；
+  局详情页住所只请求一次），`municipalities.py` 按县内候选名最长前缀匹配出市区町村（政令市到区，代码 = N03_007；
+  名称表 `_municipality_data.py`）。`delivery_destinations` 里的县 / 市区町村是写入时的快照，聚合不用 JOIN。
+  地图边界存在 `geo_boundaries`（`jp` + `muni-<NN>`），种子在 `delivery_tracking/geo_seed/`（根目录 `mercari.spec`
+  打包 `src/**/*.json`），启动时 `geo_store.seed_all()` 按内容 sha1 导入 / 更新，前端经 `/dashboard/geo-boundary/{key}` 读取。
+  种子与名称表由 `backend/tools/build_delivery_geo.py` 生成（国土数値情報 N03 经 smartnews-smri/japan-topography 精简后再简化；
+  沖縄本岛平移到日本海做插图），代码一一对应。
 - **transactions**: In/out stock movements with warehouse tracking
 - **cost_records**: 包材目录（页面 `/#/system/cost-records` 只维护 图 / 名称 / 单价 / 关联发货尺寸 `ship_sizes`）。
   **数量按无限计算**：`quantity` 列保留但不再扣减、不再校验，`_deduct_packaging_stock` / `_restore_packaging_stock`
@@ -1724,6 +1735,8 @@ Each run writes a `system_logs` row (category `database`).
   fails `PRECACHE_MAX_FAILURES` (3) times in a row leaves the candidate set entirely — without that,
   a permanently unfetchable todo is retried on *every* tick forever. Manual 刷新抓取 still works, and
   a successful fetch resets the counter.
+- `DELIVERY_GEO_AUTO` (默认开) / `DELIVERY_GEO_MAX_PER_RUN` (200) / `DELIVERY_GEO_ITEM_DELAY_SEC` (1.5) /
+  `DELIVERY_GEO_INTERVAL_SEC` (600) / `DELIVERY_GEO_INITIAL_DELAY_SEC` (120): 已完成订单派送目的地回填（见 delivery_destinations）。
 - `MERCARI_QR_INJECT_RESULT`: Set to `0` to skip the `BarcodeDetector` result-injection layer on
   メルカリ's QR scanner page and go straight to pushing the re-encoded code. Kill switch for a hook
   into a third-party page that cannot be tested from here. See Task Queue above.

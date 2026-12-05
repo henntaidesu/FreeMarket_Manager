@@ -18,6 +18,7 @@ from .system.product_type_category_mapping import ProductTypeCategoryMappingMode
 from .system.yahoo_category_mapping import YahooCategoryMappingModel
 from .system.config_entry import ConfigEntryModel
 from .system.image_asset import ImageAssetModel
+from .system.geo_boundary import GeoBoundaryModel
 from .system.talk_script import TalkScriptModel
 from .system.title_keyword import TitleKeywordModel
 from .system.system_log import SystemLogModel
@@ -36,6 +37,8 @@ from .inventory.inventory_series_item import InventorySeriesItemModel
 from .orders.order import OrderModel
 from .orders.order_note import OrderNoteModel
 from .orders.order_outbound_line import OrderOutboundLineModel
+from .orders.delivery_destination import DeliveryDestinationModel
+from .orders.delivery_office import DeliveryOfficeModel
 from .on_sale_items.on_sale_item import OnSaleItemModel
 from .purchases.purchase_item import PurchaseItemModel
 from .purchases.proxy_user import ProxyUserModel
@@ -76,10 +79,13 @@ __all__ = [
     'ProxyUserModel',
     'OrderNoteModel',
     'OrderOutboundLineModel',
+    'DeliveryDestinationModel',
+    'DeliveryOfficeModel',
     'ProductTypeCategoryMappingModel',
     'YahooCategoryMappingModel',
     'ConfigEntryModel',
     'ImageAssetModel',
+    'GeoBoundaryModel',
     'TodoItemModel',
     'TransactionMessageModel',
     'NotificationModel',

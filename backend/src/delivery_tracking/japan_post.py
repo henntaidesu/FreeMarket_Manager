@@ -91,7 +91,19 @@ def fetch(tracking_no: str) -> Dict[str, Any]:
         "events": events,
         "url": url,
         "item_kind": _item_kind(page),
+        "delivery_office_id": _delivery_office_id(page),
     }
+
+
+def _delivery_office_id(page: str) -> str:
+    """「お問い合わせ窓口局」表里「配達」那一行链接的局 id（局详情页带住所）；没有就空串。"""
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.S | re.I):
+        if re.search(r"<td[^>]*>\s*配達\s*</td>", row) is None:
+            continue
+        m = re.search(r"cgi-shiten_search/syousai\.php\?id=(\d+)", row)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def _item_kind(page: str) -> str:

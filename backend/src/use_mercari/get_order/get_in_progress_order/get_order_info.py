@@ -31,6 +31,10 @@ from ....ssl_mitm_proxy.capture_config import (
 from ....web_drive.core.mitm_session import mitm_automation_browser
 from ....use_web.system.cost_expenses.units.cost_expenses_helpers import deduct_packaging_total_from_order_net_income
 from ...sync.sync_progress import make_sync_reporter
+from .delivery_tracking_no import wait_delivery_tracking_no
+
+# fetch_item_info 把页面「送り状番号」/ 配送状态接口的单号挂在响应顶层这个键上，extract_order_info_fields 兜底读取
+_DELIVERY_TRACKING_KEY = "_delivery_tracking_no"
 
 _TRANSACTION_EVIDENCE_GET_PATH = "https://api.mercari.jp/transaction_evidences/get"
 
@@ -125,11 +129,16 @@ async def _fetch_item_info_via_browser_impl(
             since_ms=since_ms,
             wait_seconds=timeout,
         )
-
-    wrapped = read_transaction_evidence_response(cid) or {}
-    body = wrapped.get("body")
-    if not isinstance(body, dict):
-        raise RuntimeError(f"截获的取引详情格式异常: {wrapped!r}")
+        wrapped = read_transaction_evidence_response(cid) or {}
+        body = wrapped.get("body")
+        if not isinstance(body, dict):
+            raise RuntimeError(f"截获的取引详情格式异常: {wrapped!r}")
+        # 宅急便 / ゆうパック 等的单号只在配送状态接口里，趁页面还开着补抓
+        delivery_no = await wait_delivery_tracking_no(
+            body, mgr=mgr, auto_key=auto_key, since_ms=since_ms
+        )
+        if delivery_no:
+            body[_DELIVERY_TRACKING_KEY] = delivery_no
     return body
 
 
@@ -266,7 +275,9 @@ def extract_order_info_fields(response: Dict[str, Any]) -> Dict[str, Any]:
         net_income = price_yen - fee_yen - ship_for_net
 
     te = d.get("transaction_evidence") if isinstance(d.get("transaction_evidence"), dict) else {}
-    tracking_no = _tracking_no_from_evidence(te, d)
+    tracking_no = _tracking_no_from_evidence(te, d) or (
+        str(response.get(_DELIVERY_TRACKING_KEY) or "").strip() or None
+    )
 
     transaction_evidence_id: Optional[int] = None
     raw_id = d.get("id")

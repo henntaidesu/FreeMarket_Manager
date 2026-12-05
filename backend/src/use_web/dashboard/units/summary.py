@@ -8,6 +8,7 @@ import time
 from typing import Any, Dict, Optional
 
 from ._common import resolve_range
+from .geo import build_geo
 from .kpi import build_kpi, build_trend, earliest_purchase_ts
 from .operations import build_operations, recent_orders
 from .platforms import build_platforms
@@ -63,5 +64,6 @@ def dashboard_summary(
         "stock": build_stock(),
         "platforms": build_platforms(rng),
         "recent_orders": recent_orders(),
+        "geo": build_geo(rng),
     }
     return payload

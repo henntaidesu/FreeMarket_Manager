@@ -8,8 +8,10 @@
 """
 from fastapi import APIRouter
 
+from .units.geo import geo_boundary
 from .units.summary import dashboard_summary
 
 router = APIRouter()
 
 router.add_api_route("/summary", dashboard_summary, methods=["GET"])
+router.add_api_route("/geo-boundary/{map_key}", geo_boundary, methods=["GET"])

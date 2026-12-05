@@ -6,6 +6,7 @@ import { useIsMobile } from '@/composables/useIsMobile.js'
 import { rollingLocalDayRangeTs, localTodayRangeTs } from '@/utils/orderStatsTime.js'
 import { formatUnixSecLocal } from '@/utils/timeDisplay.js'
 import EChart from './EChart.vue'
+import DeliveryMap from './DeliveryMap.vue'
 import { NEUTRAL, SERIES, STATUS, formatInt } from './chartTheme.js'
 import { buildOrderCountOption, buildShareBarOption, buildTrendOption } from './charts.js'
 
@@ -23,7 +24,7 @@ const STOCK_KEYS = ['on_sale', 'listable', 'pending_outbound', 'pending_listing'
 const PLATFORM_COLOR = { mercari: SERIES[0], yahoo: SERIES[1] }
 
 export default defineComponent({
-  components: { EChart },
+  components: { EChart, DeliveryMap },
   setup() {
     const { t, te } = useI18n()
     const router = useRouter()

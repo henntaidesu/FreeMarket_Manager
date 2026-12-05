@@ -28,6 +28,8 @@ from .models import (
     OrderModel,
     OrderNoteModel,
     OrderOutboundLineModel,
+    DeliveryDestinationModel,
+    DeliveryOfficeModel,
     ShopAccountModel,
     YahooAppTokenModel,
     ShopAccountReturnAddressModel,
@@ -54,6 +56,7 @@ from .models import (
     ImageEmbeddingModel,
     ImageHashModel,
     ImageAssetModel,
+    GeoBoundaryModel,
     InventoryBatchModel,
     InventoryOldModel,
     InventoryBatchOldModel,
@@ -771,6 +774,8 @@ class DBManager:
             SettlementFixedFeeModel,  # 结算固定费（每次结算都扣，不随结算消耗）
             OrderModel,       # 订单管理
             OrderOutboundLineModel,  # 订单解析出的待出库明细（依赖 orders / inventory 逻辑）
+            DeliveryDestinationModel,  # 运单号 → 派送局 / 市区町村 + 完整配送履历（系统概览热点地图）
+            DeliveryOfficeModel,  # 派送局字典：局代码 → 名称 / 住所 / 市区町村
             OrderNoteModel,  # 订单备注（待办页/订单页共用，按订单号独立存放）
             ShopAccountModel,  # 店铺账号（煤炉 / 雅虎）
             YahooAppTokenModel,  # 雅虎 App API 令牌（依赖 shop_accounts，仅顺序习惯）
@@ -797,6 +802,7 @@ class DBManager:
             ImageEmbeddingModel,  # 商品图片特征向量（图片搜索索引，依赖 inventory，仅顺序习惯）
             ImageHashModel,  # 商品图片内容哈希（条码识别：疑似借用背面图 / 整套图片相同）
             ImageAssetModel,  # 图片资产映射：/imges/xxx → 本地还是图床（无外键依赖）
+            GeoBoundaryModel,  # 地图边界 GeoJSON（系统概览热点地图，种子随后端发布）
         ]
 
     def _assert_accounts_table_renamed(self) -> None:

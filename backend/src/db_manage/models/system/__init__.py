@@ -21,6 +21,7 @@ from .role import RoleModel
 from .sso_identity import SsoIdentityModel
 from .config_entry import ConfigEntryModel
 from .image_asset import ImageAssetModel
+from .geo_boundary import GeoBoundaryModel
 
 __all__ = [
     "TransactionModel",
@@ -43,4 +44,5 @@ __all__ = [
     "SsoIdentityModel",
     "ConfigEntryModel",
     "ImageAssetModel",
+    "GeoBoundaryModel",
 ]

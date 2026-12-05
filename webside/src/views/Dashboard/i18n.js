@@ -1,6 +1,15 @@
 export default {
   'zh-CN': {
     dashboard: {
+      geo: {
+        title: '购入热点地图',
+        country: '全国',
+        resetZoom: '重置缩放',
+        topMunicipalities: '{pref} 市区町村排行',
+        source: '出典：国土数値情報（行政区域データ）／SmartNews Media Research Institute',
+        topOffices: '派送局排行',
+        coverage: '已解析 {resolved} / {total}，待查 {pending}',
+      },
       lastNDays: '近 {n} 天',
       allTime: '全部',
       updatedAt: '更新于',
@@ -107,6 +116,15 @@ export default {
 
   ja: {
     dashboard: {
+      geo: {
+        title: '購入ヒートマップ',
+        country: '全国',
+        resetZoom: 'ズームをリセット',
+        topMunicipalities: '{pref} 市区町村ランキング',
+        source: '出典：国土数値情報（行政区域データ）／SmartNews Media Research Institute',
+        topOffices: '配達局ランキング',
+        coverage: '解析済み {resolved} / {total}、未照会 {pending}',
+      },
       lastNDays: '直近 {n} 日',
       allTime: '全期間',
       updatedAt: '更新',
@@ -207,6 +225,15 @@ export default {
 
   en: {
     dashboard: {
+      geo: {
+        title: 'Buyer Heatmap',
+        country: 'Japan',
+        resetZoom: 'Reset zoom',
+        topMunicipalities: 'Top municipalities in {pref}',
+        source: 'Source: MLIT National Land Numerical Information (N03) / SmartNews Media Research Institute',
+        topOffices: 'Top delivery offices',
+        coverage: 'Resolved {resolved} / {total}, pending {pending}',
+      },
       lastNDays: 'Last {n}d',
       allTime: 'All time',
       updatedAt: 'Updated',

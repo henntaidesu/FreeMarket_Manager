@@ -76,6 +76,7 @@ def fetch(tracking_no: str) -> Dict[str, Any]:
             status = _first(r'class="item"[^>]*>(.*?)</div>', li)
             if not (at_text or status):
                 continue
+            code = re.search(r'class="name"[^>]*>.*?[?&]JC=(\d+)', li, re.S | re.I)
             events.append({
                 "at_text": at_text,
                 "at": parse_md_hm(at_text),
@@ -83,6 +84,8 @@ def fetch(tracking_no: str) -> Dict[str, Any]:
                 "detail": "",
                 "location": _first(r'class="name"[^>]*>(.*?)</div>', li),
                 "area": "",
+                # 营业所名链接 sneko2…Sngp?…&JC=028401 里的营业所代码；県名靠它去营业所页查
+                "office_code": code.group(1) if code else "",
             })
 
     out: Dict[str, Any] = {"events": events, "url": SEARCH_URL, "summary": summary}

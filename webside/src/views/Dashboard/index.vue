@@ -186,6 +186,26 @@
         </div>
       </el-card>
 
+      <!-- ── 购入热点地图 ───────────────────────────────────────── -->
+      <el-card class="dash-card" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <span class="card-title">
+              <el-icon :color="SERIES0"><Location /></el-icon>
+              {{ t('dashboard.geo.title') }}
+            </span>
+            <span v-if="data?.geo" class="card-note">
+              {{ t('dashboard.geo.coverage', {
+                resolved: formatInt(data.geo.coverage.resolved),
+                total: formatInt(data.geo.coverage.with_tracking),
+                pending: formatInt(data.geo.coverage.pending),
+              }) }}
+            </span>
+          </div>
+        </template>
+        <DeliveryMap :geo="data?.geo" />
+      </el-card>
+
       <!-- ── 平台对比 + 账号状态 ────────────────────────────────── -->
       <div class="dash-grid grid-5-7">
         <el-card class="dash-card" shadow="never">

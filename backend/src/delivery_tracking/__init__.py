@@ -129,6 +129,7 @@ def query(carrier: str, tracking_no: str) -> Dict[str, Any]:
         "delivered_at": delivered_at,
         "events": events,
         "url": raw.get("url") or "",
+        "delivery_office_id": raw.get("delivery_office_id") or "",
         "fetched_at": int(time.time()),
     }
     log.info(

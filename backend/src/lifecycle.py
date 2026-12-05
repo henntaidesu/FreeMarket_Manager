@@ -143,6 +143,23 @@ async def _on_startup(force_headed_debug: bool = False) -> None:
 
     asyncio.create_task(_run_maintenance())
 
+    # ⑥ 已完成订单的派送局 / 都道府县回填（系统概览热点地图；DELIVERY_GEO_AUTO=0 可关闭）
+    if _env_enabled("DELIVERY_GEO_AUTO"):
+        from .delivery_tracking.destinations import delivery_geo_loop
+
+        asyncio.create_task(delivery_geo_loop())
+
+    # ⑥.1 地图边界种子导入（内容没变则跳过；放线程里不挡启动，接口读不到时会当场补）
+    async def _seed_geo() -> None:
+        from .delivery_tracking.geo_store import seed_all
+
+        try:
+            await asyncio.to_thread(seed_all)
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("[geo] 地图边界导入失败")
+
+    asyncio.create_task(_seed_geo())
+
     from .web_tls import note_external_launch
 
     note_external_launch()
