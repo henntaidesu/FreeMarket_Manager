@@ -82,6 +82,7 @@ def list_tasks_endpoint(
     status: Optional[str] = None,
     task_type: Optional[str] = None,
     account_id: Optional[int] = None,
+    lane: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
 ):
@@ -92,6 +93,7 @@ def list_tasks_endpoint(
             status=status,
             task_type=task_type,
             account_id=account_id,
+            lane=lane,
             page=page,
             page_size=page_size,
         ),
@@ -99,7 +101,7 @@ def list_tasks_endpoint(
 
 
 def task_stats():
-    """``{pending, running, failed_recent}``，供侧边栏徽标与各页轻量轮询。"""
+    """``{pending, running, failed_recent, lanes}``，供侧边栏徽标与各页轻量轮询。"""
     return {"success": True, "data": get_stats()}
 
 

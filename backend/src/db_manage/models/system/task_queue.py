@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 任务队列表 [task_queue]：把「出品 / 订单更新 / 在售同步 / 改价 / 待办批量」等重型煤炉自动化
-操作从 HTTP 请求内同步执行，改为提交任务 → 后台全局单 worker 串行执行。
+操作从 HTTP 请求内同步执行，改为提交任务 → 后台按执行通道分的 worker 执行（通道内串行，见 task_queue/registry.py::LANES）。
 
 状态流转（终态不可逆）：
     pending ──claim──> running ──> success | failed
@@ -51,6 +51,9 @@ class TaskQueueModel(BaseModel):
             # 中文展示名，如「出品：XXX（¥1200）」
             "title": {"type": "TEXT", "not_null": False, "default": None},
             "status": {"type": "TEXT", "not_null": True, "default": "'pending'", "max_length": 16},
+            # 执行通道（入队时定，见 src/task_queue/lanes.py）：mercari / yahoo / delivery / local。
+            # 通道上线前的旧行为 NULL，读取与领取时按 lanes.legacy_lane 归位
+            "lane": {"type": "TEXT", "not_null": False, "default": None, "max_length": 16},
             # handler 入参 JSON
             "payload": {"type": "TEXT", "not_null": False, "default": None},
             # 执行结果 JSON（原 HTTP 响应的 data）

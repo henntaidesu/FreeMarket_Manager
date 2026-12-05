@@ -9,6 +9,33 @@
   margin-top: 12px;
 }
 
+/* ── 执行通道：通道内串行、通道间并行；点卡片按通道筛选 ── */
+.lane-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.lane-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #7d8aa5;
+  background: #141d30;
+  border: 1px solid #28354a;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.lane-card:hover { border-color: #3b4c6b; }
+.lane-card--busy { color: #e6a23c; border-color: rgba(230, 162, 60, 0.45); }
+.lane-card--active { border-color: #409eff; box-shadow: 0 0 0 1px #409eff inset; }
+.lane-card__name { color: #c8d2e6; font-weight: 600; }
+.lane-card__state { display: inline-flex; align-items: center; gap: 4px; }
+.lane-card__pending { margin-left: auto; color: #a8b4ce; }
+
 /* ── 任务卡片列表 ───────────────────────────────────────────── */
 .task-list {
   display: flex;
@@ -95,6 +122,10 @@
   color: #7d8aa5;
   background: transparent;
 }
+/* 各通道彼此并行，标个色好分辨（煤炉沿用默认色） */
+.task-chip--lane-yahoo { color: #f56c6c; border-color: rgba(245, 108, 108, 0.4); }
+.task-chip--lane-delivery { color: #67c23a; border-color: rgba(103, 194, 58, 0.4); }
+.task-chip--lane-local { color: #b37feb; border-color: rgba(179, 127, 235, 0.4); }
 /* 系统自动发起（非真人提交），与用户名区分开 */
 .task-chip--system {
   color: #7fb2e5;

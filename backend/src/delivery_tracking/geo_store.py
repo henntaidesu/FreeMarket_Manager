@@ -26,21 +26,25 @@ SOURCE = (
     "国土数値情報（行政区域 N03, 2021-01-01）/ smartnews-smri/japan-topography; "
     "dataofjapan/land (都道府県)"
 )
-_KEY_RE = re.compile(r"^(jp|muni-(0[1-9]|[1-3]\d|4[0-7]))$")
+_KEY_RE = re.compile(r"^(jp|muni-all|muni-(0[1-9]|[1-3]\d|4[0-7]))$")
 
 
 def _seed_path(map_key: str) -> Optional[str]:
     if map_key == "jp":
         return os.path.join(SEED_DIR, "japan.json")
+    if map_key == "muni-all":
+        return os.path.join(SEED_DIR, "muni_all.json")
     return os.path.join(SEED_DIR, "muni", f"{map_key[5:]}.json")
 
 
 def _name_of(map_key: str) -> str:
-    return "全国" if map_key == "jp" else PREFECTURES[int(map_key[5:]) - 1]
+    if map_key in ("jp", "muni-all"):
+        return "全国" if map_key == "jp" else "全国市区町村"
+    return PREFECTURES[int(map_key[5:]) - 1]
 
 
 def all_keys() -> List[str]:
-    return ["jp", *(f"muni-{i:02d}" for i in range(1, 48))]
+    return ["jp", "muni-all", *(f"muni-{i:02d}" for i in range(1, 48))]
 
 
 def _read_seed(map_key: str) -> Optional[Tuple[str, str]]:

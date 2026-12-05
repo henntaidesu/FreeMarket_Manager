@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""全局单 worker：串行取出 pending 任务并执行。
+"""按执行通道分的 worker：每个通道一个循环，通道内严格串行、通道之间并行。
 
-严格串行（一次只跑一条）与现有的两把全局互斥锁（``sync_lock`` / ``listing_lock``）语义天然一致，
-不会出现「队列里两条任务互相 409」的情况。任务内部仍照旧经 ``run_mercari_serial_async``
+通道划分见 ``registry.LANES``，任务入队时定通道（``lanes.resolve_lane``）。浏览器自动化按平台
+分煤炉 / 雅虎两条通道，各自一次只跑一条——煤炉通道与 MITM 全局 latest 抓包文件的语义一致，
+不会串号；出品锁按平台各一把，两条通道的出品可以同时跑。同步类仍共用全局 ``sync_lock``，
+两条通道的同步任务会在锁上依次执行。任务内部仍照旧经 ``run_mercari_serial_async``
 下沉到按账号的浏览器串行队列，浏览器复用与自动关闭行为完全不变。
+其余通道（派送查询、本地计算）不碰浏览器，各自串行，不再被浏览器任务堵住。
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+from typing import Dict, List, Optional
 
 from . import registry, reservations, store
 
@@ -20,11 +23,11 @@ _IDLE_SEC = 1.0
 #: 预扣减 TTL 兜底的检查间隔
 _SWEEP_EVERY_SEC = 300.0
 
-_worker_task: Optional[asyncio.Task] = None
+_worker_tasks: Dict[str, asyncio.Task] = {}
 _stopping = False
 
-#: 当前正在执行的 (task_id, 处理器协程 task)，供「取消执行中的任务」中断
-_current: Optional[tuple] = None
+#: 各通道当前正在执行的 ``{task_id: 处理器协程 task}``，供「取消执行中的任务」中断
+_running: Dict[int, asyncio.Task] = {}
 #: 已被用户请求中断的任务 id——用来把 CancelledError 区分成「用户取消」而非「后端关闭」
 _cancel_requested: set = set()
 
@@ -36,11 +39,8 @@ def request_cancel_running(task_id: int) -> bool:
     因此调用方必须先向用户明示风险；出品任务的可上架预扣减也**不会**因取消而释放
     （无法判定是否已挂牌），留给 TTL 兜底。
     """
-    cur = _current
-    if cur is None:
-        return False
-    tid, handle = cur
-    if int(tid) != int(task_id) or handle.done():
+    handle = _running.get(int(task_id))
+    if handle is None or handle.done():
         return False
     _cancel_requested.add(int(task_id))
     handle.cancel()
@@ -62,9 +62,9 @@ def resume_claiming() -> None:
     _pause_holders = max(0, _pause_holders - 1)
 
 
-def current_running_id() -> Optional[int]:
-    cur = _current
-    return int(cur[0]) if cur else None
+def running_ids() -> List[int]:
+    """所有通道正在执行的任务 id（升序）。"""
+    return sorted(_running)
 
 
 def _ensure_terminal(task_id: int) -> None:
@@ -163,14 +163,14 @@ async def _run_one(task: dict) -> None:
             _reset_shipping_qr(task)
 
 
-async def _loop() -> None:
-    global _current
-    log.info("[task_queue] worker 已启动")
+async def _loop(lane: str) -> None:
+    log.info("[task_queue] worker[%s] 已启动", lane)
     last_sweep = 0.0
     while not _stopping:
         try:
             now = asyncio.get_running_loop().time()
-            if now - last_sweep >= _SWEEP_EVERY_SEC:
+            # 预扣减 TTL 清理是全局的，挂在一条通道上跑一份即可
+            if lane == registry.LANE_MERCARI and now - last_sweep >= _SWEEP_EVERY_SEC:
                 last_sweep = now
                 try:
                     reservations.sweep_stale()
@@ -180,14 +180,14 @@ async def _loop() -> None:
             if _pause_holders > 0:
                 await asyncio.sleep(_IDLE_SEC)
                 continue
-            task = store.claim_next()
+            task = store.claim_next(lane)
             if task is None:
                 await asyncio.sleep(_IDLE_SEC)
                 continue
-            log.info("[task_queue] #%s 开始执行：%s", task["id"], task["task_type"])
+            log.info("[task_queue] #%s 开始执行[%s]：%s", task["id"], lane, task["task_type"])
             # 单独包成 task，才能被 request_cancel_running 精确中断而不连带杀掉整个 worker
             handle = asyncio.create_task(_run_one(task))
-            _current = (int(task["id"]), handle)
+            _running[int(task["id"])] = handle
             try:
                 await handle
             except asyncio.CancelledError:
@@ -196,7 +196,7 @@ async def _loop() -> None:
                     handle.cancel()
                     raise
             finally:
-                _current = None
+                _running.pop(int(task["id"]), None)
                 # 协程体未及执行就被取消时，_run_one 的收尾不会走到，这里补终态
                 _ensure_terminal(int(task["id"]))
         except asyncio.CancelledError:
@@ -205,15 +205,15 @@ async def _loop() -> None:
             continue
         except Exception:
             # 取任务本身出错（如 DB 短暂不可用）：退避后继续，绝不让 worker 死掉
-            log.exception("[task_queue] worker 循环异常，2s 后重试")
+            log.exception("[task_queue] worker[%s] 循环异常，2s 后重试", lane)
             await asyncio.sleep(2.0)
-    log.info("[task_queue] worker 已停止")
+    log.info("[task_queue] worker[%s] 已停止", lane)
 
 
 def start_worker() -> None:
-    """启动全局单 worker，并把上次进程遗留的 running 任务标记为失败。"""
-    global _worker_task, _stopping
-    if _worker_task is not None and not _worker_task.done():
+    """启动各通道 worker，并把上次进程遗留的 running 任务标记为失败。"""
+    global _stopping
+    if any(not t.done() for t in _worker_tasks.values()):
         return
     _stopping = False
     try:
@@ -228,18 +228,21 @@ def start_worker() -> None:
                 _reset_shipping_qr(t)
     except Exception:
         log.exception("[task_queue] 启动恢复失败（不阻断启动）")
-    _worker_task = asyncio.create_task(_loop())
+    for lane in registry.LANES:
+        _worker_tasks[lane] = asyncio.create_task(_loop(lane))
 
 
 async def stop_worker() -> None:
-    """进程退出前调用：停循环并等待当前任务结束（最多等待若干秒）。"""
-    global _worker_task, _stopping
+    """进程退出前调用：停各通道循环并等待当前任务结束（合计最多等待若干秒）。"""
+    global _stopping
     _stopping = True
-    t = _worker_task
-    _worker_task = None
-    if t is None or t.done():
+    tasks = [t for t in _worker_tasks.values() if not t.done()]
+    _worker_tasks.clear()
+    if not tasks:
         return
-    t.cancel()
+    for t in tasks:
+        t.cancel()
+    t = asyncio.gather(*tasks, return_exceptions=True)
     try:
         # shield 让超时只是「不再等」，不会再取消一次 t（t 已经 cancel 过了）。
         # 10s 是刻意的上限而不是保证：浏览器自动化可能几十秒才收场，等满它会让退出变得很慢，

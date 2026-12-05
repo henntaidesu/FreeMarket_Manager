@@ -6,7 +6,7 @@
   muni/01..47.json ← https://raw.githubusercontent.com/smartnews-smri/japan-topography/main/data/municipality/geojson/s0010/N03-21_<NN>_210101.json
 
 用法：python -m tools.build_delivery_geo <dl> src/delivery_tracking/geo_seed src/delivery_tracking
-输出：<seed>/japan.json、<seed>/muni/<NN>.json（启动时导入库表 geo_boundaries）、<backend>/_municipality_data.py
+输出：<seed>/japan.json、<seed>/muni/<NN>.json、<seed>/muni_all.json（启动时导入库表 geo_boundaries）、<backend>/_municipality_data.py
 """
 import json, os, sys
 
@@ -74,6 +74,7 @@ json.dump({"type": "FeatureCollection", "features": feats}, open(os.path.join(we
 
 # 2) 市区町村
 table = []
+all_feats = []  # muni-all：全国市区町村合并（全国图放大时用），远岛 / 沖縄插图规则与县级全国图一致
 total = 0
 for i, pref in enumerate(PREFS, 1):
     src = json.load(open(os.path.join(dl, 'muni', f'{i:02d}.json'), encoding='utf-8'))
@@ -92,6 +93,19 @@ for i, pref in enumerate(PREFS, 1):
         full = n3 + n4
         table.append([code, pref, name, full])
         polys = gdata['polys']
+        country = []
+        for pl in polys:
+            outer = pl[0]
+            lon = sum(q[0] for q in outer) / len(outer); lat = sum(q[1] for q in outer) / len(outer)
+            if pref == '沖縄県':
+                if lon < 126.5 or lat < 25.9 or lon > 128.6: continue
+                pl = [[[q[0] + 3.5, q[1] + 10.2] for q in ring] for ring in pl]
+            elif lat < 30 and pref != '鹿児島県': continue
+            country.append(pl)
+        if country:
+            all_feats.append({"type": "Feature", "properties": {"name": code, "label": name, "pref": pref},
+                              "geometry": {"type": "MultiPolygon",
+                                           "coordinates": simp(country, 0.002, 0.00003, 4)}})
         if pref == '東京都':  # 小笠原・伊豆诸岛的远岛会把视图拉得很大
             polys = [pl for pl in polys if pl[0][0][1] > 34.4] or polys
         feats.append({"type": "Feature", "properties": {"name": name, "code": code},
@@ -100,6 +114,10 @@ for i, pref in enumerate(PREFS, 1):
     json.dump({"type": "FeatureCollection", "features": feats}, open(path, 'w', encoding='utf-8'),
               ensure_ascii=False, separators=(',', ':'))
     total += os.path.getsize(path)
+path = os.path.join(web, 'muni_all.json')
+json.dump({"type": "FeatureCollection", "features": all_feats}, open(path, 'w', encoding='utf-8'),
+          ensure_ascii=False, separators=(',', ':'))
+print('muni_all KB', os.path.getsize(path) // 1024, 'features', len(all_feats))
 s = json.dumps(table, ensure_ascii=False, separators=(',', ':'))
 HEAD = (
     '# -*- coding: utf-8 -*-',

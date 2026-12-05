@@ -12,7 +12,7 @@ import json
 import logging
 from typing import Any, Dict, Optional, Tuple
 
-from . import registry, store
+from . import lanes, registry, store
 from .reservations import InsufficientListableError, release, reserve
 
 log = logging.getLogger(__name__)
@@ -109,6 +109,7 @@ def submit_task(
 
     return store.enqueue(
         task_type=spec.task_type,
+        lane=lanes.resolve_lane(spec.task_type, data, account_id),
         payload=data,
         title=spec.title(data),
         account_id=account_id,

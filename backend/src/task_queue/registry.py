@@ -40,6 +40,38 @@ ACCOUNT_SYNC_DATA = "account.sync_data"
 SYSTEM_SHIPPING_DURATION = "system.shipping_duration"
 SYSTEM_BARCODE_HISTORY = "system.barcode_history"
 SYSTEM_PROFILE_HIDE = "system.profile_hide"
+SYSTEM_DELIVERY_GEO = "system.delivery_geo"
+
+# ──────────────── 执行通道 ──────────────── #
+#
+# 每个通道一个 worker，通道内严格串行、通道之间并行。通道在**入队时**定下并落库
+# （``task_queue.lane``，口径见 ``lanes.resolve_lane``）。
+#
+# **浏览器自动化按平台分两条通道**：煤炉一条、雅虎一条。同一平台内即便账号不同也不能并发——
+# 煤炉的 MITM 抓包按接口写成全局唯一的 latest 文件（``shipping/get_info``、交易留言、待办、
+# 请求头等，URL 里不带账号），两个煤炉账号同时跑会互相读到对方的响应。雅虎侧不读任何 MITM 抓包
+# 文件（MITM 只解析煤炉域名），所以能与煤炉并行。
+# 不指定账号的「全部账号」任务（会同时处理两个平台）落**煤炉通道**：它的煤炉部分必须与其它煤炉任务
+# 串行；雅虎部分与雅虎通道并发时，按账号的浏览器串行队列（``run_mercari_serial_async``）与
+# 全局 ``sync_lock`` 仍各自把关——与自动获取循环和任务并发跑的现状同一口径。
+# 完全不碰浏览器的任务另开通道。新任务类型默认按平台走浏览器通道——放错到独立通道的代价是串号，
+# 放错到浏览器通道只是慢一点。
+
+LANE_MERCARI = "mercari"
+LANE_YAHOO = "yahoo"
+#: 直连承运公司公开查询页（纯 requests），与浏览器无关
+LANE_DELIVERY = "delivery"
+#: 本地 CPU 活（图片解码识别），不联网
+LANE_LOCAL = "local"
+LANES = (LANE_MERCARI, LANE_YAHOO, LANE_DELIVERY, LANE_LOCAL)
+LANE_LABELS = {
+    LANE_MERCARI: "煤炉",
+    LANE_YAHOO: "雅虎",
+    LANE_DELIVERY: "派送查询",
+    LANE_LOCAL: "本地计算",
+}
+#: 平台 → 浏览器通道
+PLATFORM_LANES = {"mercari": LANE_MERCARI, "yahoo": LANE_YAHOO}
 
 
 @dataclass(frozen=True)
@@ -50,6 +82,10 @@ class TaskSpec:
     dedup_key: Callable[[Dict[str, Any]], Optional[str]]
     #: payload → 任务列表里展示的标题
     title: Callable[[Dict[str, Any]], str]
+    #: 固定通道（不碰浏览器的任务）；None = 按任务操作的平台落煤炉 / 雅虎通道
+    lane: Optional[str] = None
+    #: 该类型只属一个平台（如一键好评只做煤炉）；None = 从 payload 推平台
+    platform: Optional[str] = None
 
 
 def _account_scope(payload: Dict[str, Any]) -> str:
@@ -170,6 +206,7 @@ _SPECS: Dict[str, TaskSpec] = {
         label_zh="一键好评",
         dedup_key=lambda p: TODOS_BULK_REVIEW,
         title=lambda p: "待办一键好评（全部启用账号）",
+        platform="mercari",
     ),
     TODOS_SYNC: TaskSpec(
         task_type=TODOS_SYNC,
@@ -277,6 +314,7 @@ _SPECS: Dict[str, TaskSpec] = {
         # 识别与合并改的是同一批库存，同时只允许排一条
         dedup_key=lambda p: SYSTEM_BARCODE_HISTORY,
         title=lambda p: "条码识别：识别历史商品图片中的条码并合并同条码商品",
+        lane=LANE_LOCAL,
     ),
     SYSTEM_PROFILE_HIDE: TaskSpec(
         task_type=SYSTEM_PROFILE_HIDE,
@@ -284,6 +322,15 @@ _SPECS: Dict[str, TaskSpec] = {
         # 候选集是同一批订单，同时只允许排一条；自动循环靠这条去重位避免重复续排
         dedup_key=lambda p: SYSTEM_PROFILE_HIDE,
         title=lambda p: "确认后隐藏商品：已完成满 24 小时的商品设为プロフィールから非表示",
+        platform="mercari",
+    ),
+    SYSTEM_DELIVERY_GEO: TaskSpec(
+        task_type=SYSTEM_DELIVERY_GEO,
+        label_zh="派送数据收集",
+        # 候选集是同一批运单号，同时只排一条；后台循环靠这条去重位避免重复排队
+        dedup_key=lambda p: SYSTEM_DELIVERY_GEO,
+        title=lambda p: "派送数据收集：查询已完成订单的配送履历与派送局（热点地图）",
+        lane=LANE_DELIVERY,
     ),
 }
 
@@ -384,4 +431,7 @@ def resolve_handler(task_type: str) -> Callable:
     if tt == SYSTEM_PROFILE_HIDE:
         from .handlers.profile_hide import handle_profile_hide
         return handle_profile_hide
+    if tt == SYSTEM_DELIVERY_GEO:
+        from .handlers.delivery_geo import handle_delivery_geo
+        return handle_delivery_geo
     raise KeyError(f"未注册的任务类型：{task_type}")

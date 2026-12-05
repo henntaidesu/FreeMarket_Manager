@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from ..db_manage.database import DatabaseManager
 from . import CARRIER_YAMATO
@@ -19,10 +19,11 @@ from .offices import (
     japan_post_office_address,
     yamato_office_address,
 )
+from .geocode import geocode
 from .prefectures import prefecture_of
 
 _COLS = ("office_code", "carrier", "name", "address", "prefecture", "municipality_code",
-         "municipality", "detail_url", "fetched_at", "error")
+         "municipality", "lat", "lng", "geocoded_at", "geocode_error", "detail_url", "fetched_at", "error")
 
 
 def office_key(carrier: str, raw_code: str) -> str:
@@ -95,7 +96,43 @@ def ensure(carrier: str, office_code: str, name: Optional[str]) -> Optional[Dict
         })
         if not muni:
             row["error"] = f"解析不出市区町村: {address}"[:500]
+        _apply_geocode(row)
     elif not row["error"]:
         row["error"] = "局详情页解析不出住所"
     _write(row, current is not None)
     return row
+
+
+def _apply_geocode(row: Dict[str, Any]) -> None:
+    """按住所补经纬度（原地改 row）。网络异常不记 geocoded_at，下次再试；查不到记错误不再试。"""
+    try:
+        hit = geocode(row.get("address"))
+    except Exception as exc:  # noqa: BLE001
+        row["geocode_error"] = f"地理编码请求失败: {exc}"[:300]
+        return
+    row["geocoded_at"] = int(time.time())
+    if hit:
+        row["lat"], row["lng"] = hit
+        row["geocode_error"] = None
+    else:
+        row["geocode_error"] = "国土地理院查不到该住所"
+
+
+def pending_geocode(limit: int) -> List[str]:
+    """有住所、还没做过地理编码的局代码（历史行补经纬度用）。"""
+    rows = DatabaseManager().execute_query(
+        "SELECT [office_code] FROM [delivery_offices] "
+        "WHERE [address] IS NOT NULL AND [lat] IS NULL AND [geocoded_at] IS NULL "
+        "ORDER BY [id] LIMIT ?",
+        (int(limit),),
+    )
+    return [str(r[0]) for r in rows or []]
+
+
+def geocode_one(office_code: str) -> bool:
+    row = get(office_code)
+    if not row or not row.get("address"):
+        return False
+    _apply_geocode(row)
+    _write(row, True)
+    return row.get("lat") is not None

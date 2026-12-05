@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """地图边界数据 [geo_boundaries]：一张地图一行，``geojson`` 存整份 FeatureCollection 文本。
 
-``map_key``：``jp`` = 47 都道府县；``muni-<两位县代码>`` = 该县市区町村（政令市到区，
+``map_key``：``jp`` = 47 都道府县；``muni-all`` = 全国市区町村合并（全国图放大时用）；``muni-<两位县代码>`` = 该县市区町村（政令市到区，
 feature 的 ``code`` = 国土数値情報 N03_007，与 ``delivery_offices.municipality_code`` 对应）。
 种子数据随后端发布（``delivery_tracking/geo_seed/``），启动时按 ``version``（内容 sha1）导入 / 更新，
 见 ``delivery_tracking.geo_store``。系统概览地图经 ``/dashboard/geo-boundary/{map_key}`` 读取。

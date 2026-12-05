@@ -2,8 +2,8 @@
 """任务队列存储层：``task_queue`` 表的入队 / 占用 / 收尾 / 查询。
 
 进程内用 ``_enqueue_guard`` 把「查重 → 预扣减 → INSERT」串成原子段；DB 上的两个唯一索引
-（``client_token`` / ``active_dedup_key``）是并发兜底。全局单 worker，因此 ``claim_next``
-的 CAS（``WHERE id=? AND status='pending'``）已足够，无需数据库行锁。
+（``client_token`` / ``active_dedup_key``）是并发兜底。每个执行通道一个 worker，各自只领本通道的
+任务类型，互不相交，因此 ``claim_next`` 的 CAS（``WHERE id=? AND status='pending'``）已足够，无需数据库行锁。
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..db_manage.database import DatabaseManager
+from . import lanes, registry
 from ..db_manage.models.system.task_queue import (
     ACTIVE_STATUSES,
     CANCELED,
@@ -40,7 +41,7 @@ SYSTEM_USERNAME = "System"
 _enqueue_guard = threading.Lock()
 
 _COLUMNS = (
-    "id", "task_type", "title", "status", "payload", "result", "error",
+    "id", "task_type", "title", "status", "lane", "payload", "result", "error",
     "progress_step", "progress_label", "account_id", "account_name",
     "client_token", "active_dedup_key", "reserved_qty", "user_id", "username",
     "created_at", "started_at", "finished_at", "retried_by",
@@ -61,6 +62,7 @@ class TaskDuplicateError(RuntimeError):
 
 def _row_to_dict(row: tuple) -> Dict[str, Any]:
     d = dict(zip(_COLUMNS, row))
+    d["lane"] = d.get("lane") or lanes.legacy_lane(str(d.get("task_type") or ""))
     for key in ("payload", "result"):
         raw = d.get(key)
         if raw:
@@ -109,6 +111,7 @@ def find_active_by_dedup_key(dedup_key: str) -> Optional[Dict[str, Any]]:
 def enqueue(
     *,
     task_type: str,
+    lane: str,
     payload: Optional[Dict[str, Any]] = None,
     title: Optional[str] = None,
     account_id: Optional[int] = None,
@@ -156,15 +159,16 @@ def enqueue(
             new_id = DatabaseManager().execute_insert(
                 """
                 INSERT INTO [task_queue] (
-                    [task_type], [title], [status], [payload], [account_id], [account_name],
+                    [task_type], [title], [status], [lane], [payload], [account_id], [account_name],
                     [client_token], [active_dedup_key], [reserved_qty], [reserved_ids],
                     [user_id], [username], [created_at]
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(task_type),
                     title,
                     PENDING,
+                    str(lane),
                     json.dumps(payload or {}, ensure_ascii=False),
                     account_id,
                     account_name,
@@ -194,12 +198,13 @@ def enqueue(
 
 # ──────────────────────────── worker 侧 ──────────────────────────── #
 
-def claim_next() -> Optional[Dict[str, Any]]:
-    """取最早的一条 pending 并原子置为 running。无待执行任务时返回 None。"""
+def claim_next(lane: str) -> Optional[Dict[str, Any]]:
+    """取本通道最早的一条 pending 并原子置为 running。无待执行任务时返回 None。"""
     db = DatabaseManager()
+    clause, lane_params = lanes.lane_clause(lane)
     rows = db.execute_query(
-        "SELECT [id] FROM [task_queue] WHERE [status] = ? ORDER BY [id] ASC LIMIT 1",
-        (PENDING,),
+        f"SELECT [id] FROM [task_queue] WHERE [status] = ? AND {clause} ORDER BY [id] ASC LIMIT 1",
+        (PENDING, *lane_params),
     )
     if not rows:
         return None
@@ -286,7 +291,9 @@ def recover_orphans() -> List[Dict[str, Any]]:
 
 # ──────────────────────────── 查询 ──────────────────────────── #
 
-def has_active_tasks(task_type: str, *, exclude_id: Optional[int] = None) -> bool:
+def has_active_tasks(
+    task_type: str, *, exclude_id: Optional[int] = None, lane: Optional[str] = None
+) -> bool:
     """队列中是否还有该类型的 pending/running 任务。
 
     ``exclude_id``：排除某条任务（一般是「自己」）。出品处理器在**自身仍为 running**时
@@ -298,6 +305,10 @@ def has_active_tasks(task_type: str, *, exclude_id: Optional[int] = None) -> boo
     if exclude_id is not None:
         sql += " AND [id] != ?"
         params.append(int(exclude_id))
+    if lane:
+        lane_sql, lane_params = lanes.lane_clause(lane)
+        sql += f" AND {lane_sql}"
+        params.extend(lane_params)
     sql += " LIMIT 1"
     rows = DatabaseManager().execute_query(sql, tuple(params))
     return bool(rows)
@@ -318,16 +329,29 @@ def has_active_account_task(task_type: str, account_id: int) -> bool:
     return bool(rows)
 
 
-def get_stats() -> Dict[str, int]:
-    """``{pending, running, failed_recent}``，供侧边栏徽标与各页轮询。"""
+def get_stats() -> Dict[str, Any]:
+    """``{pending, running, failed_recent, lanes}``，供侧边栏徽标与各页轮询。
+
+    ``lanes`` = 每个执行通道一项 ``{lane, label_zh, pending, running}``，按 ``registry.LANES`` 排序。
+    """
     db = DatabaseManager()
-    out = {"pending": 0, "running": 0, "failed_recent": 0}
+    out: Dict[str, Any] = {"pending": 0, "running": 0, "failed_recent": 0}
+    by_lane = {
+        lane: {"lane": lane, "label_zh": registry.LANE_LABELS[lane], "pending": 0, "running": 0}
+        for lane in registry.LANES
+    }
     rows = db.execute_query(
-        "SELECT [status], COUNT(*) FROM [task_queue] WHERE [status] IN (?, ?) GROUP BY [status]",
+        "SELECT [lane], [task_type], [status], COUNT(*) FROM [task_queue] WHERE [status] IN (?, ?) "
+        "GROUP BY [lane], [task_type], [status]",
         (PENDING, RUNNING),
     )
-    for status, cnt in rows or []:
-        out[str(status)] = int(cnt or 0)
+    for lane, task_type, status, cnt in rows or []:
+        n = int(cnt or 0)
+        out[str(status)] += n
+        key = str(lane or "") or lanes.legacy_lane(str(task_type or ""))
+        if key in by_lane:
+            by_lane[key][str(status)] += n
+    out["lanes"] = list(by_lane.values())
     rows = db.execute_query(
         "SELECT COUNT(*) FROM [task_queue] WHERE [status] = ? AND [finished_at] >= ?",
         (FAILED, now_ts() - 24 * 3600),
@@ -342,6 +366,7 @@ def list_tasks(
     status: Optional[str] = None,
     task_type: Optional[str] = None,
     account_id: Optional[int] = None,
+    lane: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
 ) -> Dict[str, Any]:
@@ -357,6 +382,10 @@ def list_tasks(
     if account_id is not None:
         clauses.append("[account_id] = ?")
         params.append(int(account_id))
+    if lane in registry.LANES:
+        lane_sql, lane_params = lanes.lane_clause(lane)
+        clauses.append(lane_sql)
+        params.extend(lane_params)
     where = " AND ".join(clauses)
 
     db = DatabaseManager()

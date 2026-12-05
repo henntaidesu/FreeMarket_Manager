@@ -10,6 +10,9 @@ import { formatUnixSecLocal } from '@/utils/timeDisplay.js'
 const POLL_ACTIVE_MS = 2000
 const POLL_IDLE_MS = 6000
 
+/** 执行通道，与后端 task_queue/registry.py::LANES 一致 */
+const LANES = ['mercari', 'yahoo', 'delivery', 'local']
+
 export default defineComponent({
   components: { Loading },
   setup() {
@@ -23,7 +26,7 @@ export default defineComponent({
     const total = ref(0)
     const page = ref(1)
     const pageSize = ref(20)
-    const filters = ref({ status: '', task_type: '', account_id: null })
+    const filters = ref({ status: '', task_type: '', account_id: null, lane: '' })
 
     const detailVisible = ref(false)
     const detailRow = ref(null)
@@ -77,6 +80,16 @@ export default defineComponent({
       () => Number(stats.value.pending || 0) + Number(stats.value.running || 0) > 0
     )
 
+    function laneLabel(lane) {
+      return LANES.includes(lane) ? t(`tasks.lanes.${lane}`) : lane || '-'
+    }
+
+    /** 点通道卡片 = 按该通道筛选，再点一次取消 */
+    function toggleLane(lane) {
+      filters.value.lane = filters.value.lane === lane ? '' : lane
+      onFilterChange()
+    }
+
     function typeLabel(taskType) {
       return taskTypes.value[taskType] || taskType
     }
@@ -115,6 +128,7 @@ export default defineComponent({
       if (filters.value.status) params.status = filters.value.status
       if (filters.value.task_type) params.task_type = filters.value.task_type
       if (filters.value.account_id != null) params.account_id = filters.value.account_id
+      if (filters.value.lane) params.lane = filters.value.lane
       try {
         const [listRes, statsRes] = await Promise.all([
           tasksApi.list(params),
@@ -229,6 +243,9 @@ export default defineComponent({
 
     return {
       t,
+      LANES,
+      laneLabel,
+      toggleLane,
       list,
       loading,
       accounts,

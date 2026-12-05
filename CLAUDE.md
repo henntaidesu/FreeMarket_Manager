@@ -349,13 +349,20 @@ Key tables in `backend/src/db_manage/models/`:
   处理到 `pending_count=0` 即算完成。雅虎的价格相談不缓存逐条状态，App API 回读无 PENDING 时补 `pending_count=0`。
 - **order_outbound_lines**: Line items for outbound shipments
 - **delivery_destinations / delivery_offices / geo_boundaries**: 系统概览「购入热点地图」。
-  `delivery_tracking/destinations.py` 后台循环对 `orders.status='done'` 且有运单号的订单逐件查邮局 / 黑猫公开履历：
+  `delivery_tracking/destinations.py` 对 `orders.status='done'` 且有运单号的订单逐件查邮局 / 黑猫公开履历，**执行走任务队列**
+  （`system.delivery_geo`，每条一小批，在任务队列自己的 `delivery` 通道里跑、不挡浏览器任务，分小批只为进度与取消粒度；后台循环只负责有待查就排一条，积压时每分钟续排；
+  不在 `TASK_FEATURES` 里，所以不能经接口手动提交 / 重试）：
   **完整履历整份存进 `delivery_destinations.trace_json`**（日本郵便 只保留约 100 天，库里这份是唯一留存；之后查询失败 /
   号码过期都不覆盖它，过期号码记满失败次数不再重试），取送达那条的局作为派送局。局进字典表 `delivery_offices`
   （`office_registry.py`，代码 `jp:<局详情页 id>` 取自查询页「お問い合わせ窓口局」的「配達」行 / `yt:<营业所 JC>`；
   局详情页住所只请求一次），`municipalities.py` 按县内候选名最长前缀匹配出市区町村（政令市到区，代码 = N03_007；
   名称表 `_municipality_data.py`）。`delivery_destinations` 里的县 / 市区町村是写入时的快照，聚合不用 JOIN。
-  地图边界存在 `geo_boundaries`（`jp` + `muni-<NN>`），种子在 `delivery_tracking/geo_seed/`（根目录 `mercari.spec`
+  局有住所后用国土地理院的住所检索（`geocode.py`，去掉 〒 再逐级截掉番地重试，县名对得上才收）补 `lat`/`lng`，
+  同一条任务在查完履历后顺带补历史局；网络失败不记 `geocoded_at`、下轮再试，查不到记 `geocode_error` 不再试。
+  地图上的局是**位置气泡**（大小 = 订单数）——邮局 / 营业所的派送管辖范围没有公开数据，不画辖区。
+  地图边界存在 `geo_boundaries`（`jp` + `muni-all` + `muni-<NN>`；`muni-all` 是全国市区町村合并图，全国视图放大到
+  `DETAIL_ZOOM` 以上时 `DeliveryMap.vue` 自动换成它，两张全国图共用固定 `boundingCoords` 保证切换不跳；约 2MB，接口按
+  `Accept-Encoding` gzip），种子在 `delivery_tracking/geo_seed/`（根目录 `mercari.spec`
   打包 `src/**/*.json`），启动时 `geo_store.seed_all()` 按内容 sha1 导入 / 更新，前端经 `/dashboard/geo-boundary/{key}` 读取。
   种子与名称表由 `backend/tools/build_delivery_geo.py` 生成（国土数値情報 N03 经 smartnews-smri/japan-topography 精简后再简化；
   沖縄本岛平移到日本海做插图），代码一一对应。
@@ -1011,7 +1018,7 @@ soft-delete, inventory counters and order upsert semantics stay identical across
   `Yahoo:*` kind like `rsura`/商品の発送 is a **buyer**-side notice whose seller page doesn't exist)
   → on a newly-inserted 発送依頼, link-sync 在售 + 订单 once. The precache shares Mercari's
   `detail_fetch_failures` column, `PRECACHE_MAX_FAILURES` and `TXDETAIL_PRECACHE_MAX_PER_RUN`,
-  because both compete for the same single global worker.
+  because both compete for the same serial browser lane of the task queue.
 - `web_drive/yahoo_trade/` + `use_yahoo/todos/trade_actions.py` — the todo 処理 flow. The whole
   Yahoo transaction lives on one page, so this package splits by *action* (`_page` sheet/row
   primitives, `detail`, `ship`, `message`) rather than by page.
@@ -1323,7 +1330,8 @@ suspend / resume; purchases sync + single-row detail refresh (`purchases.sync` /
 bulk-confirm-ship / shipping-QR /
 confirm-cancellation / return-address / send-message / send-reaction / change-shipping (已打包「更改发送」：煤炉作废发货码后按新尺寸·发货地重新出码；雅虎发码后只能换発送場所，换完读回该场所的码并记 `shipped_location`); the account
 card's 同步数据 (`account.sync_data`); 一键修改发货时效 (`system.shipping_duration`, see below); and
-确认后隐藏商品 (`system.profile_hide`, see below; switched per shop account).
+确认后隐藏商品 (`system.profile_hide`, see below; switched per shop account); and 派送数据收集
+(`system.delivery_geo`, auto-enqueued, see delivery_destinations).
 **Batch revise is not a separate type** — the frontend
 submits N `on_sale.revise` tasks, so closing the page no longer aborts halfway.
 
@@ -1400,9 +1408,36 @@ each hold a queued sync while one account can't be double-queued. Its handler wa
 shared `*_core()` raises for a disabled/missing account into a plain error so the task row shows
 the message instead of `404: …`.
 
-- **Single global worker, strictly serial** (`worker.py`) — matches the existing global
-  `sync_lock` / `listing_lock` semantics. Tasks still descend into `run_mercari_serial_async`,
-  so per-account browser reuse/auto-close is unchanged.
+- **One worker per execution lane** (`worker.py`; lanes in `registry.LANES`): serial within a lane,
+  parallel across lanes. **The lane is decided at enqueue and stored in `task_queue.lane`**
+  (`lanes.resolve_lane`); rows from before the column existed are NULL and fall back to
+  `lanes.legacy_lane` (fixed lane, else `mercari`) — `lanes.lane_clause` is the one SQL 口径 for
+  claim / list filter / `has_active_tasks(lane=)`.
+  - **Browser automation is split by platform: `mercari` and `yahoo`.** Within Mercari it stays
+    strictly serial even across accounts — MITM writes one global *latest* file per endpoint with no
+    account in the URL (todolist, notifications, `shipping/get_info`, transaction messages, and the
+    request-header captures in `capture_json_path`), so two Mercari accounts side by side would read
+    each other's responses (or replay the other account's auth). Yahoo code reads no MITM capture
+    file (the addon only parses Mercari hosts), which is what makes the Yahoo lane safe.
+  - **Platform resolution order**: `TaskSpec.platform` (type is single-platform: 一键好评, 确认后隐藏)
+    → `account_id` (`submit` already resolved `account_key`) → `todo_id` → `order_no` →
+    purchases `item_id` → payload `platform` (一键修改发货时效). Nothing found = an all-accounts task,
+    which goes to **`mercari`**: its Mercari part must serialize with other Mercari tasks; its Yahoo
+    part may overlap the Yahoo lane, still guarded by the per-account browser serial queue and the
+    global `sync_lock` (the same footing as the auto-fetch loop running beside the worker).
+  - **`sync_lock` is still global**, so a Yahoo-lane sync waits for a Mercari-lane sync (and vice
+    versa); only non-sync work truly overlaps. **`listing_lock` is per platform**
+    (`hold_listing_lock(platform=)`) — the listing profile is per account and an account has one
+    platform, so Mercari and Yahoo listings run side by side.
+  - Listing's follow-up on-sale sync checks "other listings still active" **in its own lane only**:
+    checked globally, the last listings of both lanes finishing together would each see the other
+    and neither would enqueue the sync.
+  - Non-browser lanes: `delivery` (`system.delivery_geo`, plain `requests`) and `local`
+    (`system.barcode_history`, CPU in `to_thread`), set via `TaskSpec.lane`. A new task type defaults to
+    the platform lane — a wrong independent lane means cross-read captures, a wrong browser lane is
+    merely slower. Handlers must not block the event loop (all lanes share it).
+  - Each task row carries `lane`; `/tasks/stats` adds `lanes[]`, `/tasks?lane=` filters. Anything that
+    needs "no task running" (DB hot-switch) must use `worker.running_ids()` — there can be several.
 - Handlers (`handlers/`) are thin: they unpack the payload, bridge progress, and call the
   **existing** business functions. Automation logic was not moved.
 - Endpoints that used to hold `sync_lock` now expose a lock-free `*_core()`; the HTTP entry keeps
@@ -1425,7 +1460,7 @@ the message instead of `404: …`.
   and the on-sale sync binding it lost the count and the next sale relisted the same item again.
   Anything else that wants to list must go through the queue for the same reason; there is no
   second ledger to keep in sync.
-- Ordering: since the worker is FIFO, a sync task submitted after listings naturally waits for them.
+- Ordering: since the browser lane is FIFO, a sync task submitted after listings naturally waits for them.
   `mercari_auto_fetch_loop` additionally defers while listing tasks are queued (max 30 min).
 - On restart, `running` tasks are marked failed but their listing reservations are **kept**
   (released only by the TTL sweep) — a hard crash cannot tell whether 出品する was already
@@ -1443,7 +1478,7 @@ the message instead of `404: …`.
   煤炉 / 雅虎，并把煤炉的 `1/2/3` 映射成雅虎枚举。商品按账号分组：**组间并发**（各账号的浏览器/串行队列
   本就互不相干），**组内逐件**，每件之间随机等待 `BULK_SHIPPING_DURATION_ITEM_DELAY_MIN_SEC` ~ `..._MAX_SEC`
   （默认 30/90 秒）——限速按账号计，因为被平台盯上的是单账号的连续快速操作。sleep 同时是取消点。
-  注意整条任务会长时间占住全局单 worker。
+  注意整条任务会长时间占住任务队列的浏览器通道。
 - **范围含 `status='stop'`**：两个平台的编辑页在暂停出售状态下同样能改该字段，漏掉它们会让
   「一键」名不副实。拍卖商品**一起改**（与在售页批量改价禁选拍卖的口径不同，那条限制是为改价）。
 - **幂等靠本地 `shipping_duration_id`**：目标集合每次只取「本地时效 ≠ 目标」的行，所以修改成功后
@@ -1467,7 +1502,7 @@ the message instead of `404: …`.
   完成时间 = `COALESCE(completed_at, order_updated_at, order_date)`——大量历史订单没有 `completed_at`。
   卖家须有启用中且开关开启的煤炉账号，否则不进候选集（免得每轮空跑一条任务）。
 - **分批续排，不做长任务**：`system.profile_hide` 每条只处理 `PROFILE_HIDE_MAX_PER_RUN`（30）件，
-  由自动获取循环每 tick 调 `maybe_enqueue()`（10 分钟节流、去重键防重复）续排——全局单 worker，
+  由自动获取循环每 tick 调 `maybe_enqueue()`（10 分钟节流、去重键防重复）续排——浏览器通道串行，
   整批历史做成一条会把同步堵上数小时。同账号每件随机等 `PROFILE_HIDE_ITEM_DELAY_MIN_SEC`~`MAX`（10/30）。
 - 记账在 `orders.profile_hidden_at` / `profile_hide_failures` / `profile_hide_error`；失败 3 次退出候选集，
   账号弹窗「重试失败」按账号清零。只做煤炉。
@@ -1735,7 +1770,7 @@ Each run writes a `system_logs` row (category `database`).
   fails `PRECACHE_MAX_FAILURES` (3) times in a row leaves the candidate set entirely — without that,
   a permanently unfetchable todo is retried on *every* tick forever. Manual 刷新抓取 still works, and
   a successful fetch resets the counter.
-- `DELIVERY_GEO_AUTO` (默认开) / `DELIVERY_GEO_MAX_PER_RUN` (200) / `DELIVERY_GEO_ITEM_DELAY_SEC` (1.5) /
+- `DELIVERY_GEO_AUTO` (默认开) / `DELIVERY_GEO_MAX_PER_RUN` (50，每条任务的件数) / `DELIVERY_GEO_ITEM_DELAY_SEC` (1.5) /
   `DELIVERY_GEO_INTERVAL_SEC` (600) / `DELIVERY_GEO_INITIAL_DELAY_SEC` (120): 已完成订单派送目的地回填（见 delivery_destinations）。
 - `MERCARI_QR_INJECT_RESULT`: Set to `0` to skip the `BarcodeDetector` result-injection layer on
   メルカリ's QR scanner page and go straight to pushing the re-encoded code. Kill switch for a hook

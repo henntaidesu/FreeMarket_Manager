@@ -9,8 +9,11 @@
 - 日本郵便：局 id 取自查询页「お問い合わせ窓口局」的「配達」行；字典没有県名时退回履历行的「県名等」。
 - ヤマト：履历里营业所名链接带营业所代码（JC=）。
 
-后台循环（``delivery_geo_loop``）分批慢慢查：每件之间等 ``DELIVERY_GEO_ITEM_DELAY_SEC``，
-一轮最多 ``DELIVERY_GEO_MAX_PER_RUN`` 件，首次导入上千件会分多轮补齐。
+**执行走任务队列**（``system.delivery_geo``，任务页可见进度、可取消）：后台循环
+（``delivery_geo_loop``）只负责「有待查的就排一条」，每条任务查 ``DELIVERY_GEO_MAX_PER_RUN``（默认 50）件、
+件间等 ``DELIVERY_GEO_ITEM_DELAY_SEC``。它在任务队列自己的「派送查询」通道里跑，不挡浏览器通道的
+出品 / 同步；每批仍做小（约 1~2 分钟），进度与取消粒度才细；积压时（历史数据）每 ``_BACKLOG_RECHECK_SEC`` 续排一批，平时每
+``DELIVERY_GEO_INTERVAL_SEC`` 检查一次。
 号码过期 / 查不到 / 判不出承运公司属于永久失败，直接记满失败次数退出候选集；
 网络异常只 +1，过 ``_RETRY_AFTER_SEC`` 再试。
 """
@@ -22,7 +25,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..db_manage.database import DatabaseManager
 from ..db_manage.models.purchases.purchase_delivery import is_delivered_text
@@ -165,28 +168,64 @@ def resolve_one(tracking_no: str, method_name: str) -> Optional[str]:
     return pref
 
 
-def run_once() -> Dict[str, int]:
-    limit = int(_env_num("DELIVERY_GEO_MAX_PER_RUN", 200))
+_BACKLOG_RECHECK_SEC = 60
+
+
+def batch_size() -> int:
+    return max(1, int(_env_num("DELIVERY_GEO_MAX_PER_RUN", 50)))
+
+
+async def run_batch(report: Callable[[str, str], None]) -> Dict[str, int]:
+    """任务处理器调用：查一批。件间 ``asyncio.sleep`` 即取消点；单件失败已各自落库，不抛。"""
     delay = _env_num("DELIVERY_GEO_ITEM_DELAY_SEC", 1.5)
-    stats = {"checked": 0, "resolved": 0}
-    for i, (no, method) in enumerate(find_candidates(limit)):
+    items = await asyncio.to_thread(find_candidates, batch_size())
+    stats = {"total": len(items), "checked": 0, "resolved": 0, "unresolved": 0}
+    for i, (no, method) in enumerate(items):
         if i:
-            time.sleep(delay)
+            await asyncio.sleep(delay)
+        report("query", f"查询配送履历 {i + 1}/{len(items)}：{no}")
+        pref = await asyncio.to_thread(resolve_one, no, method)
         stats["checked"] += 1
-        if resolve_one(no, method):
-            stats["resolved"] += 1
-    if stats["checked"]:
-        log.info("[delivery_geo] 本轮查询 %s 件，解析出都道府县 %s 件", stats["checked"], stats["resolved"])
+        stats["resolved" if pref else "unresolved"] += 1
+    # 历史派送局补经纬度（新局在 office_registry.ensure 里取住所时就顺带做了）
+    codes = await asyncio.to_thread(office_registry.pending_geocode, batch_size())
+    stats["geocoded"] = 0
+    for i, code in enumerate(codes):
+        if i or items:
+            await asyncio.sleep(0.5)
+        report("geocode", f"派送局定位 {i + 1}/{len(codes)}：{code}")
+        if await asyncio.to_thread(office_registry.geocode_one, code):
+            stats["geocoded"] += 1
+    if stats["checked"] or codes:
+        log.info("[delivery_geo] 本批查询 %s 件，解析出都道府县 %s 件，派送局定位 %s/%s",
+                 stats["checked"], stats["resolved"], stats["geocoded"], len(codes))
     return stats
 
 
+def maybe_enqueue() -> int:
+    """有待查的就排一条 ``system.delivery_geo``（已有一条在队列里则不重复）。返回待查件数（至多一批）。"""
+    pending = len(find_candidates(batch_size())) + len(office_registry.pending_geocode(batch_size()))
+    if not pending:
+        return 0
+    from ..task_queue import TaskDuplicateError, submit_task
+    from ..task_queue.registry import SYSTEM_DELIVERY_GEO
+
+    try:
+        submit_task(task_type=SYSTEM_DELIVERY_GEO, payload={})
+    except TaskDuplicateError:
+        pass
+    return pending
+
+
 async def delivery_geo_loop() -> None:
-    """启动后延迟一会儿再跑，之后每 ``DELIVERY_GEO_INTERVAL_SEC``（默认 600）一轮。"""
+    """启动后延迟一会儿开始；积压（满一批）时每分钟检查续排，否则每 ``DELIVERY_GEO_INTERVAL_SEC`` 一次。"""
     await asyncio.sleep(_env_num("DELIVERY_GEO_INITIAL_DELAY_SEC", 120))
     interval = max(60.0, _env_num("DELIVERY_GEO_INTERVAL_SEC", 600))
     while True:
+        wait = interval
         try:
-            await asyncio.to_thread(run_once)
+            if await asyncio.to_thread(maybe_enqueue) >= batch_size():
+                wait = _BACKLOG_RECHECK_SEC
         except Exception:  # noqa: BLE001 循环不能死
-            log.exception("[delivery_geo] 回填失败")
-        await asyncio.sleep(interval)
+            log.exception("[delivery_geo] 排队失败")
+        await asyncio.sleep(wait)

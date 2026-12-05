@@ -6,7 +6,9 @@
 """
 from typing import Any, Dict, List
 
-from fastapi import HTTPException
+import gzip
+
+from fastapi import HTTPException, Request
 from fastapi.responses import Response
 
 from ....db_manage.database import DatabaseManager
@@ -57,6 +59,30 @@ def build_geo(rng: Dict[str, int]) -> Dict[str, Any]:
         key=lambda o: -o["count"],
     )
 
+    points = db.execute_query(
+        """
+        SELECT d.[office_code], MAX(f.[name]), MAX(f.[address]), MAX(f.[lat]), MAX(f.[lng]),
+               MAX(d.[prefecture]), MAX(d.[municipality]), COUNT(*)
+        FROM [orders] o
+        JOIN [delivery_destinations] d ON d.[tracking_no] = o.[tracking_no]
+        JOIN [delivery_offices] f ON f.[office_code] = d.[office_code]
+        WHERE o.[status] = 'done'
+          AND o.[purchase_time] BETWEEN ? AND ?
+          AND f.[lat] IS NOT NULL AND f.[lng] IS NOT NULL
+        GROUP BY d.[office_code]
+        """,
+        params,
+    )
+    office_points = [
+        {
+            "office_code": code, "name": name or "", "address": addr or "",
+            "lat": float(lat), "lng": float(lng),
+            "prefecture": pref, "municipality": muni or "", "count": int(cnt or 0),
+        }
+        for code, name, addr, lat, lng, pref, muni, cnt in points or []
+    ]
+    office_points.sort(key=lambda p: -p["count"])
+
     cov = db.execute_query(
         """
         SELECT COUNT(*),
@@ -76,6 +102,7 @@ def build_geo(rng: Dict[str, int]) -> Dict[str, Any]:
         "prefectures": sorted(prefectures.values(), key=lambda p: -p["count"]),
         "municipalities": sorted(munis.values(), key=lambda m: -m["count"]),
         "top_offices": offices[:_TOP_OFFICES],
+        "office_points": office_points,
         "coverage": {
             "with_tracking": int(cov[0] or 0),
             "resolved": int(cov[1] or 0),
@@ -84,13 +111,17 @@ def build_geo(rng: Dict[str, int]) -> Dict[str, Any]:
     }
 
 
-def geo_boundary(map_key: str):
-    """地图边界 GeoJSON（``jp`` / ``muni-<两位县代码>``），原文透传，不经 JSON 反序列化。"""
+def geo_boundary(map_key: str, request: Request):
+    """地图边界 GeoJSON（``jp`` / ``muni-all`` / ``muni-<两位县代码>``），原文透传，不经 JSON 反序列化。
+
+    后端没挂全局 GZip 中间件，``muni-all`` 约 2.2MB，这里按 ``Accept-Encoding`` 单独压缩（约 1/4）。
+    """
     text = get_geojson(map_key)
     if text is None:
         raise HTTPException(status_code=404, detail=f"没有这张地图: {map_key}")
-    return Response(
-        content=text,
-        media_type="application/json",
-        headers={"Cache-Control": "private, max-age=3600"},
-    )
+    headers = {"Cache-Control": "private, max-age=3600", "Vary": "Accept-Encoding"}
+    body = text.encode("utf-8")
+    if "gzip" in (request.headers.get("accept-encoding") or "").lower():
+        body = gzip.compress(body, compresslevel=6)
+        headers["Content-Encoding"] = "gzip"
+    return Response(content=body, media_type="application/json", headers=headers)

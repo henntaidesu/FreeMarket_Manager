@@ -59,14 +59,20 @@ hiddenimports += ["tkinter"]
 hiddenimports += collect_submodules("src")
 hiddenimports = list(dict.fromkeys(hiddenimports))  # 去重
 
-# src 下可能存在的非 .py 配置/数据文件
-try:
-    datas += collect_data_files(
-        "src",
-        includes=["**/*.json", "**/*.txt", "**/*.ini", "**/*.yaml", "**/*.yml", "**/*.pem"],
-    )
-except Exception as exc:  # noqa: BLE001
-    print(f"[mercari.spec] collect_data_files(src) 跳过: {exc}")
+# src 下的非 .py 配置/数据文件（如 delivery_tracking/geo_seed/ 地图边界种子）。
+# 不用 collect_data_files("src")：spec 在项目根目录执行，src 在这里不是可导入的包，
+# PyInstaller 只警告「not a package」然后一个文件都不收。直接按目录遍历。
+_DATA_EXTS = (".json", ".txt", ".ini", ".yaml", ".yml", ".pem")
+_SRC_DIR = os.path.join(BACKEND, "src")
+_src_data_count = 0
+for _root, _dirs, _files in os.walk(_SRC_DIR):
+    _dirs[:] = [d for d in _dirs if d != "__pycache__"]
+    for _f in _files:
+        if _f.lower().endswith(_DATA_EXTS):
+            _rel = os.path.relpath(_root, BACKEND)  # src/...
+            datas.append((os.path.join(_root, _f), _rel))
+            _src_data_count += 1
+print(f"[mercari.spec] 已收集 src 数据文件 {_src_data_count} 个")
 
 # mitm_addon.py 需以「磁盘文件」形式存在，供子进程 mitmdump -s <addon> 加载
 datas.append((

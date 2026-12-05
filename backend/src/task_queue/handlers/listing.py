@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
 
-from .. import progress, store
+from .. import lanes, progress, store
 from ..registry import INVENTORY_LISTING, ON_SALE_SYNC
 
 log = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _log_listing(level: str, message: str, account_id: Optional[int], detail: Di
 
 
 def _maybe_enqueue_on_sale_sync(
-    account_id: Optional[int], current_task_id: Optional[int] = None
+    account_id: Optional[int], current_task_id: Optional[int] = None, lane: Optional[str] = None
 ) -> Optional[int]:
     """队列里已无待出品任务时，追加一条该账号的在售同步，用于把新挂牌绑回库存。
 
@@ -111,8 +111,11 @@ def _maybe_enqueue_on_sale_sync(
 
     提交者署 ``System``（不继承发起出品的那个用户）——这条是系统为了绑定新挂牌自动补的，
     不是谁点出来的，署上真人会让任务页看起来像他手动同步过。
+
+    ``lane``：只看**本通道**还有没有出品。煤炉 / 雅虎两条通道的出品并行执行，若看全局，
+    两边最后一条同时收尾时会互相看到对方仍在跑，结果谁都不追加同步。
     """
-    if store.has_active_tasks(INVENTORY_LISTING, exclude_id=current_task_id):
+    if store.has_active_tasks(INVENTORY_LISTING, exclude_id=current_task_id, lane=lane):
         log.info("[listing] 队列中仍有其它出品任务，暂不追加在售同步")
         return None
     # 队列排空时，之前完成的出品可能属于**其它账号**（多账号连续出品只在最后追加同步）。
@@ -144,6 +147,7 @@ def _maybe_enqueue_on_sale_sync(
         try:
             task, created = store.enqueue(
                 task_type=ON_SALE_SYNC,
+                lane=lanes.resolve_lane(ON_SALE_SYNC, {"account_id": aid}, aid),
                 payload={"account_id": aid},
                 title=f"在售同步（出品联动·账号#{aid}）",
                 account_id=aid,
@@ -249,7 +253,7 @@ async def handle_listing(task: Dict[str, Any]) -> Dict[str, Any]:
 
     sync_task_id = None
     if submitted or uncertain:
-        sync_task_id = _maybe_enqueue_on_sale_sync(account_id, task["id"])
+        sync_task_id = _maybe_enqueue_on_sale_sync(account_id, task["id"], task.get("lane"))
 
     if not submitted and not uncertain:
         # 确认未挂牌：任务落 failed（任务页红色可见），worker 据此异常类型释放预扣减

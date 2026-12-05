@@ -96,7 +96,7 @@ async def _on_startup(force_headed_debug: bool = False) -> None:
 
     asyncio.create_task(mercari_auto_fetch_loop())
 
-    # ④.2 任务队列全局单 worker（出品/同步/改价等重型操作在此串行执行）。
+    # ④.2 任务队列 worker：每个执行通道一个（浏览器自动化通道串行执行出品/同步/改价等，其余通道并行）。
     # 内部会先把上次进程遗留的 running 任务标记为失败并释放其出品预扣减。
     from .task_queue import start_worker
 

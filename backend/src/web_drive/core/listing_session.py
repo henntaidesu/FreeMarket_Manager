@@ -6,7 +6,7 @@
   「打开浏览器」的有头会话互相强杀；
 - 登录态在进入时从主 profile **克隆 Cookie**（只读导出，不关闭、不抢占已开浏览器）；
 - 每次出品 ``fresh`` 重建 profile（全新无头页面），退出时强制关闭，不留后台进程；
-- 同一时刻最多一个出品在执行（调用方须持有 ``listing_lock``），故 profile 不会被并发打开。
+- 同一平台同一时刻最多一个出品在执行（调用方须持有该平台的 ``listing_lock``），账号只属一个平台，故 profile 不会被并发打开。
 """
 from __future__ import annotations
 

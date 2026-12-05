@@ -27,6 +27,11 @@ class DeliveryOfficeModel(BaseModel):
             "prefecture": {"type": "TEXT", "not_null": False, "default": None, "max_length": 20},
             "municipality_code": {"type": "TEXT", "not_null": False, "default": None, "max_length": 10},
             "municipality": {"type": "TEXT", "not_null": False, "default": None, "max_length": 100},
+            # 局所在经纬度（国土地理院 地名・住所検索，见 delivery_tracking.geocode）；热点地图的局气泡用
+            "lat": {"type": "REAL", "not_null": False, "default": None},
+            "lng": {"type": "REAL", "not_null": False, "default": None},
+            "geocoded_at": {"type": "INTEGER", "not_null": False, "default": None},
+            "geocode_error": {"type": "TEXT", "not_null": False, "default": None, "max_length": 300},
             "detail_url": {"type": "TEXT", "not_null": False, "default": None, "max_length": 300},
             "fetched_at": {"type": "INTEGER", "not_null": False, "default": None},
             "error": {"type": "TEXT", "not_null": False, "default": None, "max_length": 500},

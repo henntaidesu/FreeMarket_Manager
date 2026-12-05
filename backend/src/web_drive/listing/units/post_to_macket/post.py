@@ -59,7 +59,7 @@ async def post_to_market(
     登录态进入时从主 profile 克隆 Cookie，不占用主 profile ``mercari_{id}``，
     与自动同步、/#/mercari-accounts「打开浏览器」的有头会话互不冲突。
     会话由 ``listing_automation_browser`` 在流程结束（成功/失败）后立即关闭。
-    调用方须持有全局出品锁（``listing_lock``）。
+    调用方须持有煤炉的出品锁（``listing_lock``，按平台各一把）。
     """
     from ....core.manager import EdgeWebDriveManager
     from ....core.listing_session import listing_automation_browser

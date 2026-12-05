@@ -278,11 +278,12 @@ async def hot_switch_mysql_database(body: HotSwitchIn) -> HotSwitchOut:
     from ....task_queue import worker as task_worker
     task_worker.pause_claiming()
     try:
-        running = task_worker.current_running_id()
-        if running is not None:
+        running = task_worker.running_ids()
+        if running:
+            ids = "、".join(f"#{i}" for i in running)
             raise HTTPException(
                 status_code=409,
-                detail=f"任务队列正在执行任务 #{running}，请等它结束后再切换数据库",
+                detail=f"任务队列正在执行任务 {ids}，请等它们结束后再切换数据库",
             )
         from ....db_manage.dialects.mysql import MysqlDialect
         new_dialect = MysqlDialect({

@@ -11,6 +11,9 @@
             <el-option :label="t('tasks.statusFailed')" value="failed" />
             <el-option :label="t('tasks.statusCanceled')" value="canceled" />
           </el-select>
+          <el-select v-model="filters.lane" :placeholder="t('tasks.laneFilter')" clearable @change="onFilterChange">
+            <el-option v-for="lane in LANES" :key="lane" :label="laneLabel(lane)" :value="lane" />
+          </el-select>
           <el-select v-model="filters.task_type" :placeholder="t('tasks.typeFilter')" clearable @change="onFilterChange">
             <el-option v-for="(label, key) in taskTypes" :key="key" :label="label" :value="key" />
           </el-select>
@@ -26,6 +29,23 @@
         <el-tag v-if="stats.failed_recent > 0" type="danger" effect="plain" size="small">
           {{ t('tasks.summaryFailed', { n: stats.failed_recent }) }}
         </el-tag>
+      </div>
+
+      <div class="lane-summary">
+        <div
+          v-for="lane in stats.lanes || []"
+          :key="lane.lane"
+          class="lane-card"
+          :class="{ 'lane-card--busy': lane.running > 0, 'lane-card--active': filters.lane === lane.lane }"
+          @click="toggleLane(lane.lane)"
+        >
+          <span class="lane-card__name">{{ laneLabel(lane.lane) }}</span>
+          <span class="lane-card__state">
+            <el-icon v-if="lane.running > 0" class="is-loading"><Loading /></el-icon>
+            {{ lane.running > 0 ? t('tasks.laneRunning') : t('tasks.laneIdle') }}
+          </span>
+          <span v-if="lane.pending > 0" class="lane-card__pending">{{ t('tasks.summaryPending', { n: lane.pending }) }}</span>
+        </div>
       </div>
     </el-card>
 
@@ -72,6 +92,7 @@
 
         <!-- 元信息：类型 / 账号 / 提交者 -->
         <div class="task-card__meta">
+          <span class="task-chip" :class="`task-chip--lane-${row.lane}`">{{ laneLabel(row.lane) }}</span>
           <span class="task-chip">{{ typeLabel(row.task_type) }}</span>
           <span v-if="row.account_name || row.account_id != null" class="task-chip">
             {{ row.account_name || `#${row.account_id}` }}
@@ -127,6 +148,7 @@
             {{ statusMeta(detailRow).label }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('tasks.colType')">{{ typeLabel(detailRow.task_type) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('tasks.colLane')">{{ laneLabel(detailRow.lane) }}</el-descriptions-item>
           <el-descriptions-item :label="t('tasks.colDuration')">{{ durationText(detailRow) }}</el-descriptions-item>
           <el-descriptions-item :label="t('tasks.colTitle')" :span="2">{{ detailRow.title }}</el-descriptions-item>
         </el-descriptions>

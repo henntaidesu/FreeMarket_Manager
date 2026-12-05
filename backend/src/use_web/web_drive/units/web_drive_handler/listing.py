@@ -199,12 +199,12 @@ async def post_to_market(
 
         _run = _run_yahoo if platform == "yahoo" else _run_mercari
 
-        # 全局出品锁：手动入口冲突即 409；后台补挂 / 任务队列排队等待
+        # 出品锁（按平台各一把）：手动入口冲突即 409；后台补挂 / 任务队列排队等待
         label = "自动出品（售出补挂）进行中" if background_caller else "其他用户正在出品"
         wait = background_caller if wait_for_lock is None else bool(wait_for_lock)
 
         async def _locked_run() -> Dict[str, Any]:
-            async with hold_listing_lock(label, wait=wait):
+            async with hold_listing_lock(label, wait=wait, platform=platform):
                 return await _run()
 
         if background_caller:
