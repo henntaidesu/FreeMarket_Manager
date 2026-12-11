@@ -43,6 +43,12 @@
             <el-tag v-else size="small" type="info">{{ t('system.unconfigured') }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column :label="t('system.yahooAuctionCategoryId')" min-width="140">
+          <template #default="{ row }">
+            <span v-if="row.yahoo_auction_category_id" class="pos-cell">{{ row.yahoo_auction_category_id }}</span>
+            <el-tag v-else size="small" type="info">{{ t('system.unconfigured') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
             <el-button v-if="$can('system/product-type-category-mappings:edit')" size="small" @click="openDialog(row)">{{ t('common.edit') }}</el-button>
@@ -81,6 +87,13 @@
             <span class="platform-card__title">{{ t('system.yahooMappingSection') }}</span>
           </template>
           <PositionPathInput v-model="form.yahoo_category_positions" />
+        </el-card>
+
+        <el-card shadow="never" class="platform-card">
+          <template #header>
+            <span class="platform-card__title">{{ t('system.yahooAuctionMappingSection') }}</span>
+          </template>
+          <el-input v-model="form.yahoo_auction_category_id" />
         </el-card>
       </el-form>
       <template #footer>

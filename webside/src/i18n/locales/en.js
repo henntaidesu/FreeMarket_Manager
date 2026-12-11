@@ -150,6 +150,17 @@ export default {
     listingPlatform: {
       yahooShippingYamato: "Otegaru Shipping (Yamato)",
       yahooShippingJapanPost: "Otegaru Shipping (Japan Post)",
+      startPrice: "Starting price",
+      buyoutPrice: "Buyout price",
+      auctionShipMethod: "Shipping method",
+      auctionEnd: "Auction ends",
+      auctionDays: "In {n} day(s)",
+      auctionEndHour: "{from}:00–{to}:00",
+      auctionShip_nekoposu: "Nekopos (Yamato)",
+      auctionShip_taqbin_compact: "TA-Q-BIN Compact (Yamato)",
+      auctionShip_yupacket_post_mini: "Yu-Packet Post mini (Japan Post)",
+      auctionShip_yupacket: "Yu-Packet / Yu-Packet Post (Japan Post)",
+      auctionShip_yupacket_plus: "Yu-Packet Plus (Japan Post)",
     },
     desiredPrice: {
       dialogTitle: "Price Offer Details",

@@ -150,6 +150,17 @@ export default {
     listingPlatform: {
       yahooShippingYamato: "おてがる配送（雅玛多运输）",
       yahooShippingJapanPost: "おてがる配送（日本邮便）",
+      startPrice: "开始价格",
+      buyoutPrice: "即决价格",
+      auctionShipMethod: "配送方式",
+      auctionEnd: "拍卖结束",
+      auctionDays: "{n} 天后",
+      auctionEndHour: "{from}:00～{to}:00",
+      auctionShip_nekoposu: "ネコポス（雅玛多）",
+      auctionShip_taqbin_compact: "宅急便コンパクト（雅玛多）",
+      auctionShip_yupacket_post_mini: "ゆうパケットポストmini（日本邮便）",
+      auctionShip_yupacket: "ゆうパケット / ゆうパケットポスト（日本邮便）",
+      auctionShip_yupacket_plus: "ゆうパケットプラス（日本邮便）",
     },
     desiredPrice: {
       dialogTitle: "降价请求详情",

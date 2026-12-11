@@ -22,6 +22,7 @@ export default defineComponent({
         product_type: '',
         mercari_category_positions: [],
         yahoo_category_positions: [],
+        yahoo_auction_category_id: '',
       }
     }
 
@@ -81,6 +82,7 @@ export default defineComponent({
             product_type: row.product_type || '',
             mercari_category_positions: [...(row.mercari_category_positions || [])],
             yahoo_category_positions: [...(row.yahoo_category_positions || [])],
+            yahoo_auction_category_id: row.yahoo_auction_category_id || '',
           }
         : emptyForm()
       dialogVisible.value = true
@@ -94,6 +96,7 @@ export default defineComponent({
           product_type: String(form.value.product_type || '').trim(),
           mercari_category_positions: cleanPositions(form.value.mercari_category_positions),
           yahoo_category_positions: cleanPositions(form.value.yahoo_category_positions),
+          yahoo_auction_category_id: String(form.value.yahoo_auction_category_id || '').trim(),
         }
         if (form.value.original_mapping_id) {
           await productTypeCategoryMappingApi.update(form.value.original_mapping_id, payload)

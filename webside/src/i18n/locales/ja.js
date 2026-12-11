@@ -150,6 +150,17 @@ export default {
     listingPlatform: {
       yahooShippingYamato: "おてがる配送（ヤマト運輸）",
       yahooShippingJapanPost: "おてがる配送（日本郵便）",
+      startPrice: "開始価格",
+      buyoutPrice: "即決価格",
+      auctionShipMethod: "配送方法",
+      auctionEnd: "終了日時",
+      auctionDays: "{n}日後",
+      auctionEndHour: "{from}時～{to}時",
+      auctionShip_nekoposu: "ネコポス（ヤマト運輸）",
+      auctionShip_taqbin_compact: "宅急便コンパクト（ヤマト運輸）",
+      auctionShip_yupacket_post_mini: "ゆうパケットポストmini（日本郵便）",
+      auctionShip_yupacket: "ゆうパケット / ゆうパケットポスト（日本郵便）",
+      auctionShip_yupacket_plus: "ゆうパケットプラス（日本郵便）",
     },
     desiredPrice: {
       dialogTitle: "値下げ交渉の詳細",

@@ -113,6 +113,13 @@ class ProductTypeCategoryMappingModel(BaseModel):
                 'not_null': False,
                 'default': None,
             },
+            # ヤフオク!出品：分类 ID（如 "27817"），出品时用 topsubmit?category= 直接预选。
+            # 与上面两列不同：ヤフオク的分类页能按 ID 定位，不需要逐级点选。
+            'yahoo_auction_category_id': {
+                'type': 'TEXT',
+                'not_null': False,
+                'default': None,
+            },
             'description': {
                 'type': 'TEXT',
                 'not_null': False,
@@ -154,3 +161,27 @@ class ProductTypeCategoryMappingModel(BaseModel):
         if not rows:
             return []
         return load_positions(rows[0].to_dict().get(column))
+
+    @classmethod
+    def auction_category_id_for(cls, mapping_id: Any) -> str:
+        """某商品类型的ヤフオク分类 ID；未配置返回空串。"""
+        if not mapping_id:
+            return ""
+        rows = cls.find_all(where="mapping_id = ?", params=(str(mapping_id),), limit=1)
+        if not rows:
+            return ""
+        return normalize_auction_category_id(rows[0].to_dict().get("yahoo_auction_category_id"))
+
+
+def normalize_auction_category_id(raw: Any) -> str:
+    """ヤフオク分类 ID（纯数字）；解析不出返回空串 = 未配置。
+
+    也接受直接粘贴的分类页地址（``…/category/list/27817/`` 或 ``?category=27817``），取其中的数字。
+    """
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        return text
+    m = re.search(r"(?:category[=/]|/list/)(\d+)", text)
+    return m.group(1) if m else ""

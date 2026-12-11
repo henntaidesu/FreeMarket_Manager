@@ -138,13 +138,14 @@
           />
         </el-select>
       </el-form-item>
-      <!-- 雅虎恒为出品者負担（送料込み），无此选项 -->
-      <el-form-item v-if="!isYahoo" :label="t('dialogs.singleListing.shippingPayer')" prop="shipping_payer" required>
+      <!-- Yahoo!フリマ 恒为出品者負担（送料込み），无此选项；ヤフオク!拍卖可选 -->
+      <el-form-item v-if="!isYahoo || isYahooAuction" :label="t('dialogs.singleListing.shippingPayer')" prop="shipping_payer" required>
         <el-select v-model="form.shipping_payer" :placeholder="t('dialogs.singleListing.shippingPayerPlaceholder')" style="width: 100%">
           <el-option v-for="s in shippingPayerOptions" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
       </el-form-item>
-      <el-form-item :label="t('dialogs.singleListing.shippingMethod')" prop="shipping_method" required>
+      <!-- ヤフオク!拍卖要具体配送方式，由下方 YahooAuctionFields 选，不用承运商 -->
+      <el-form-item v-if="!isYahooAuction" :label="t('dialogs.singleListing.shippingMethod')" prop="shipping_method" required>
         <el-select v-model="form.shipping_method" :placeholder="t('dialogs.singleListing.shippingMethodPlaceholder')" style="width: 100%">
           <el-option v-for="s in shippingMethodOptions" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
@@ -166,8 +167,8 @@
           <el-option v-for="s in shippingDaysOptions" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
       </el-form-item>
-      <!-- 雅虎只有定价即购，没有拍卖 -->
-      <el-form-item v-if="!isYahoo" :label="t('dialogs.singleListing.saleType')" prop="sale_type" required>
+      <!-- 雅虎：即购 → Yahoo!フリマ，拍卖 → ヤフオク! -->
+      <el-form-item :label="t('dialogs.singleListing.saleType')" prop="sale_type" required>
         <div class="listing-compact-row">
           <el-select
             v-model="form.sale_type"
@@ -180,7 +181,7 @@
         </div>
       </el-form-item>
       <el-form-item
-        v-if="form.sale_type === 'auction'"
+        v-if="form.sale_type === 'auction' && !isYahoo"
         :label="t('dialogs.singleListing.auctionDuration')"
         prop="auction_duration"
         required
@@ -190,7 +191,8 @@
           <el-option :label="t('dialogs.singleListing.auctionDuration3Hours')" value="3hours" />
         </el-select>
       </el-form-item>
-      <el-form-item :label="t('dialogs.singleListing.unitPrice')" prop="price" class="listing-form-item--price" required>
+      <YahooAuctionFields v-if="isYahooAuction" v-model="form.yahoo_auction" />
+      <el-form-item :label="isYahooAuction ? t('dialogs.listingPlatform.startPrice') : t('dialogs.singleListing.unitPrice')" prop="price" class="listing-form-item--price" required>
         <div class="listing-compact-row">
           <el-input
             v-model="listingPriceEdit"
@@ -216,7 +218,8 @@ import { useI18n } from 'vue-i18n'
 import { Rank } from '@element-plus/icons-vue'
 import { shopAccountApi } from '@/api/index.js'
 import { encodeMgmtIds, stripTrailingMgmtBlock } from '@/utils/mgmtIdCipher.js'
-import { useListingPlatform } from '@/composables/useListingPlatform.js'
+import { useListingPlatform, defaultYahooAuction } from '@/composables/useListingPlatform.js'
+import YahooAuctionFields from '@/components/YahooAuctionFields.vue'
 import {
   MERCARI_AREAS,
   JP_REGION_OPTIONS,
@@ -522,8 +525,8 @@ const shippingPayerOptions = computed(() => [
   { label: t('dialogs.singleListing.shippingPayerSeller'), value: 'seller' },
   { label: t('dialogs.singleListing.shippingPayerBuyer'), value: 'buyer' }
 ])
-// 雅虎账号：只有おてがる配送两家承运商，且没有快递费负担/販売形式（见 useListingPlatform）
-const { isYahoo, yahooShippingMethodOptions } = useListingPlatform(mercariAccountOptions, form)
+// 雅虎账号：即购只有おてがる配送两家承运商、没有快递费负担；拍卖走ヤフオク!（见 useListingPlatform）
+const { isYahoo, isYahooAuction, yahooShippingMethodOptions } = useListingPlatform(mercariAccountOptions, form)
 const shippingMethodOptions = computed(() => isYahoo.value
   ? yahooShippingMethodOptions.value
   : [
@@ -647,6 +650,8 @@ function getDefaultForm() {
     shipping_days: '2_3_days',
     sale_type: 'instant_buy',
     auction_duration: 'normal',
+    /** ヤフオク!拍卖参数（雅虎账号 + 拍卖时才提交） */
+    yahoo_auction: defaultYahooAuction(),
     inventory_ids: [],
     price: 0
   }

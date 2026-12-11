@@ -40,8 +40,13 @@ class PostToMarketBody(PydanticModel):
     shipping_method: str = "undecided"
     # 販売タイプ + 价格
     sale_type: str = "instant_buy"   # "instant_buy" | "auction"
-    auction_duration: str = "normal"  # "normal" | "3hours"（仅 auction 时生效）
-    price: int = 0
+    auction_duration: str = "normal"  # "normal" | "3hours"（仅煤炉 auction 时生效）
+    price: int = 0  # 即购 = 售价；拍卖 = 开始价格
+    # ヤフオク!拍卖（雅虎账号 + sale_type=auction）专用
+    buyout_price: int = Field(default=0, ge=0)  # 即决价格，0 = 不设
+    auction_days: int = Field(default=6, ge=1, le=7)  # 终了日 = 今天(JST) + N 天
+    auction_end_hour: int = Field(default=22, ge=0, le=23)  # 终了时段（整点）
+    auction_ship_method: str = "yupacket"  # おてがる配送的具体方式，见 post_to_yahoo_auction
     # 发货
     shipping_days: str = "2_3_days"  # "1_2_days" | "2_3_days" | "4_7_days"
     shipping_from_area_id: str = ""  # Mercari area id，如 "13"
@@ -63,6 +68,20 @@ def _get_category_positions(mapping_id: Optional[str], platform: str) -> list:
     except Exception as exc:
         log.warning("查询 %s 分类位置失败: %s", platform, exc)
         return []
+
+
+def _get_auction_category_id(mapping_id: Optional[str]) -> str:
+    """该商品类型的ヤフオク分类 ID；未配置 / 查询失败返回空串。"""
+    if not mapping_id:
+        return ""
+    try:
+        from .....db_manage.models.system.product_type_category_mapping import (
+            ProductTypeCategoryMappingModel,
+        )
+        return ProductTypeCategoryMappingModel.auction_category_id_for(mapping_id)
+    except Exception as exc:
+        log.warning("查询ヤフオク分类 ID 失败: %s", exc)
+        return ""
 
 
 def _account_platform(account_id: int) -> str:
@@ -104,7 +123,9 @@ async def post_to_market(
     /#/mercari-accounts「打开浏览器」互不冲突；流程结束后无头会话立即关闭。
 
     **按账号平台分派**：``mercari_accounts.platform`` 为 ``yahoo`` 时改跑 Yahoo!フリマ
-    出品（``post_to_yahoo``，分类取映射表的 ``yahoo_category_positions``），返回值字段与煤炉一致。
+    出品（``post_to_yahoo``，分类取映射表的 ``yahoo_category_positions``），返回值字段与煤炉一致；
+    雅虎账号选了拍卖（``sale_type=auction``）则跑ヤフオク!出品（``post_to_yahoo_auction``，
+    分类取映射表的 ``yahoo_auction_category_id``）。
 
     全局出品锁：同一时刻只允许一个出品在执行（跨账号、跨用户）。
     - HTTP 手动出品（默认）：锁被占用时直接 409，前端提示稍候再试；
@@ -126,6 +147,10 @@ async def post_to_market(
     from .....web_drive.listing.units.listing_progress import clear_listing_progress
     from .....web_drive.listing.units.post_to_macket import post_to_market as _do_post
     from .....web_drive.listing.units.post_to_yahoo import post_to_yahoo as _do_post_yahoo
+    from .....web_drive.listing.units.post_to_yahoo_auction import (
+        post_to_yahoo_auction as _do_post_yahoo_auction,
+        validate_auction_params,
+    )
     from .....ssl_mitm_proxy.runner import default_mitm_proxy_url
 
     jid = (body.progress_job_id or "").strip() or None
@@ -144,8 +169,22 @@ async def post_to_market(
         mgr = get_web_drive_manager()
         platform = _account_platform(account_id)
 
+        # 雅虎账号 + 拍卖 = ヤフオク!；分类是映射表里的单个 ID，不是点选路径
+        is_yahoo_auction = platform == "yahoo" and (body.sale_type or "").strip() == "auction"
+        auction_cid = (
+            _get_auction_category_id(body.category_mapping_id) if is_yahoo_auction else ""
+        )
+        if is_yahoo_auction:
+            # 浏览器动作之前就能判定的错误直接 400（任务队列据此判「确未挂牌」、立即释放预扣减）
+            validate_auction_params(
+                category_id=auction_cid,
+                start_price=body.price,
+                buyout_price=body.buyout_price,
+                ship_method=body.auction_ship_method,
+            )
+
         # 从 DB 查询该商品类型在当前平台的分类点选路径
-        cat_pos = _get_category_positions(body.category_mapping_id, platform)
+        cat_pos = [] if is_yahoo_auction else _get_category_positions(body.category_mapping_id, platform)
 
         async def _run_yahoo() -> Dict[str, Any]:
             """雅虎出品：分类按映射表里的位置数组逐级点选；送料負担/販売形式 雅虎没有，忽略。"""
@@ -197,7 +236,34 @@ async def post_to_market(
                 progress_job_id=jid,
             )
 
-        _run = _run_yahoo if platform == "yahoo" else _run_mercari
+        async def _run_yahoo_auction() -> Dict[str, Any]:
+            return await _do_post_yahoo_auction(
+                mgr,
+                body.account_key,
+                category_id=auction_cid,
+                name=body.name,
+                description=body.description,
+                image_urls=body.image_urls,
+                status=body.status,
+                shipping_payer=body.shipping_payer,
+                ship_method=body.auction_ship_method,
+                shipping_days=body.shipping_days,
+                shipping_from_area_id=body.shipping_from_area_id,
+                start_price=body.price,
+                buyout_price=body.buyout_price,
+                auction_days=body.auction_days,
+                auction_end_hour=body.auction_end_hour,
+                watermark=body.watermark,
+                dedicated_for=body.dedicated_for,
+                mgmt_inventory_id=body.mgmt_inventory_id,
+                listing_qty=body.listing_qty,
+                progress_job_id=jid,
+            )
+
+        if is_yahoo_auction:
+            _run = _run_yahoo_auction
+        else:
+            _run = _run_yahoo if platform == "yahoo" else _run_mercari
 
         # 出品锁（按平台各一把）：手动入口冲突即 409；后台补挂 / 任务队列排队等待
         label = "自动出品（售出补挂）进行中" if background_caller else "其他用户正在出品"

@@ -131,6 +131,16 @@ def _account_name(account_id: Optional[int]) -> Optional[str]:
         return None
 
 
+def _is_yahoo_account(account_id: Optional[int]) -> bool:
+    if account_id is None:
+        return False
+    try:
+        acc = ShopAccountModel.find_by_id(id=int(account_id))
+        return str(getattr(acc, "platform", "") or "").strip() == "yahoo" if acc else False
+    except Exception:
+        return False
+
+
 def _inventory_ids_for_order(order_no: str) -> List[int]:
     lines = OrderOutboundLineModel.find_all(
         where="[order_no] = ? AND [inventory_id] IS NOT NULL",
@@ -279,6 +289,10 @@ async def _relist_single_inventory(
 
     status = _pick(getattr(inv, "listing_status", None), "new_unused")
     sale_type = _pick(getattr(inv, "sale_type", None), "instant_buy")
+    # 雅虎账号的拍卖走ヤフオク!，其期限 / 即决价 / 配送方式只在出品弹窗里选、不存库存，
+    # 补挂拿不到——雅虎账号一律按即购补挂到 Yahoo!フリマ（与之前「雅虎没有拍卖」时一致）
+    if sale_type == "auction" and _is_yahoo_account(account_id):
+        sale_type = "instant_buy"
     shipping_payer = _pick(getattr(inv, "shipping_payer", None), "seller")
     shipping_method = _pick(getattr(inv, "shipping_method", None), "undecided")
     shipping_days = _pick(getattr(inv, "shipping_days", None), "2_3_days")

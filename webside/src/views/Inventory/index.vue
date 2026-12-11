@@ -1023,7 +1023,7 @@
                   <el-option v-for="s in shippingPayerOptions" :key="s.value" :label="s.label" :value="s.value" />
                 </el-select>
               </el-form-item>
-              <el-form-item :label="t('dialogs.singleListing.shippingMethod')">
+              <el-form-item v-if="!isYahooAuctionListing" :label="t('dialogs.singleListing.shippingMethod')">
                 <el-select v-model="form.shipping_method" :placeholder="t('dialogs.singleListing.shippingMethodPlaceholder')" style="width: 100%" @change="persistListingField('shipping_method')">
                   <el-option v-for="s in shippingMethodOptions" :key="s.value" :label="s.label" :value="s.value" />
                 </el-select>
@@ -1061,12 +1061,14 @@
                   <el-option :label="t('inventory.originalListing')" :value="0" />
                 </el-select>
               </el-form-item>
-              <el-form-item v-if="form.sale_type === 'auction'" :label="t('dialogs.singleListing.auctionDuration')">
+              <el-form-item v-if="form.sale_type === 'auction' && listingPlatform !== 'yahoo'" :label="t('dialogs.singleListing.auctionDuration')">
                 <el-select v-model="form.auction_duration" :placeholder="t('dialogs.singleListing.auctionDurationPlaceholder')" style="width: 100%" @change="persistListingField('auction_duration')">
                   <el-option :label="t('dialogs.singleListing.auctionDurationNormal')" value="normal" />
                   <el-option :label="t('dialogs.singleListing.auctionDuration3Hours')" value="3hours" />
                 </el-select>
               </el-form-item>
+              <!-- 雅虎账号 + 拍卖 = ヤフオク!：这几项只随本次出品提交，不存库存 -->
+              <YahooAuctionFields v-if="isYahooAuctionListing" v-model="yahooAuction" />
               <el-form-item class="pef-cell--switch" :label="t('inventory.autoListing')">
                 <el-tooltip
                   :disabled="canEnableAutoListing"

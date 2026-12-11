@@ -34,7 +34,8 @@ import {
   getRegionIdForAreaId,
   normalizeShippingFromSeed
 } from '@/constants/mercariJapanAreas.js'
-import { MERCARI_UNDECIDED_AREA_ID } from '@/composables/useListingPlatform.js'
+import { MERCARI_UNDECIDED_AREA_ID, defaultYahooAuction, yahooAuctionPayload } from '@/composables/useListingPlatform.js'
+import YahooAuctionFields from '@/components/YahooAuctionFields.vue'
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner.js'
 import { buildShelfNoLabel, parseQtyQr, parseWarehouseQr } from '@/utils/warehouseQr.js'
 import { barcodeImageUrl } from '@/utils/barcodeImage.js'
@@ -57,6 +58,7 @@ export default defineComponent({
     RegionRecognizeDialog,
     BarcodeDuplicatePrompt,
     ListingTitleInput,
+    YahooAuctionFields,
   },
   props: {
     // 历史库存（其他功能 → 历史数据）：同一个页面读 inventory_old 归档表，所有改动入口禁用
@@ -1820,6 +1822,7 @@ export default defineComponent({
       // 该商品类型在各平台侧是否配好了分类点选位置
       const mercariReadyById = new Map()
       const yahooReadyById = new Map()
+      const yahooAuctionReadyById = new Map()
       for (const m of (listingCategoryMappings.value || [])) {
         const idRaw = String(m?.mapping_id ?? '').trim()
         const typeName = String(m?.product_type ?? '').trim()
@@ -1830,10 +1833,11 @@ export default defineComponent({
         const yahooReady = Array.isArray(m?.yahoo_category_positions) && m.yahoo_category_positions.length > 0
         mercariReadyById.set(id, mercariReady)
         yahooReadyById.set(id, yahooReady)
+        yahooAuctionReadyById.set(id, !!String(m?.yahoo_auction_category_id ?? '').trim())
         options.push({ value: id, label: typeName, mercariReady, yahooReady })
       }
       options.sort((a, b) => a.label.localeCompare(b.label, 'zh-Hans-CN'))
-      return { options, mercariReadyById, yahooReadyById }
+      return { options, mercariReadyById, yahooReadyById, yahooAuctionReadyById }
     })
 
     /** 该商品类型是否可出品到煤炉（映射表里配了 mercari_category_positions） */
@@ -1848,6 +1852,13 @@ export default defineComponent({
       const id = Number(mappingId)
       if (!Number.isFinite(id)) return false
       return productTypeTreeMeta.value.yahooReadyById.get(id) === true
+    }
+
+    /** 该商品类型是否可出品到ヤフオク!（映射表里配了 yahoo_auction_category_id） */
+    function yahooAuctionReadyForMapping(mappingId) {
+      const id = Number(mappingId)
+      if (!Number.isFinite(id)) return false
+      return productTypeTreeMeta.value.yahooAuctionReadyById.get(id) === true
     }
 
     /** 当前编辑中商品的类型在各平台是否已配置分类位置（未选类型一律视为未配置） */
@@ -1865,9 +1876,20 @@ export default defineComponent({
       if (!a) return null
       return accountIsYahoo(a) ? 'yahoo' : 'mercari'
     })
+    /** 雅虎账号 + 拍卖 = ヤフオク!出品；其参数只随本次出品提交、不存库存 */
+    const isYahooAuctionListing = computed(
+      () => listingPlatform.value === 'yahoo' && form.value?.sale_type === 'auction'
+    )
+    const yahooAuction = ref(defaultYahooAuction())
+
     /** 该平台的出品前置条件：分类位置已配置；雅虎另需发货地不是「未定」 */
     const listingPlatformReady = computed(() => {
-      if (listingPlatform.value === 'yahoo') return currentTypeYahooReady.value && !shippingFromIsUndecided.value
+      if (listingPlatform.value === 'yahoo') {
+        const typeReady = isYahooAuctionListing.value
+          ? yahooAuctionReadyForMapping(form.value?.product_type_id)
+          : currentTypeYahooReady.value
+        return typeReady && !shippingFromIsUndecided.value
+      }
       if (listingPlatform.value === 'mercari') return currentTypeMercariReady.value
       return false
     })
@@ -2067,7 +2089,7 @@ export default defineComponent({
       t,
       onItemUpdated(item) {
         if (!item || Number(item.id) !== Number(form.value.id)) return
-        for (const k of ['quantity', 'warehouse_id', 'on_sale_quantity', 'pending_outbound_qty', 'combined_quantity']) {
+        for (const k of ['quantity', 'warehouse_id', 'on_sale_quantity', 'pending_outbound_qty', 'combined_quantity', 'pending_listing_qty', 'listable_quantity']) {
           if (item[k] !== undefined) form.value[k] = item[k]
         }
         syncQuantityEditFromForm()
@@ -3678,14 +3700,20 @@ export default defineComponent({
         (a) => Number(a?.id) === Number(accountId),
       )
       const listingPlatform = String(listingAccount?.platform || 'mercari').trim() || 'mercari'
-      const categoryReady = listingPlatform === 'yahoo'
-        ? yahooReadyForMapping(data.category_mapping_id)
-        : mercariReadyForMapping(data.category_mapping_id)
+      // 雅虎账号选拍卖 = ヤフオク!：分类看映射表里的ヤフオク分类 ID
+      const yahooAuctionListing = listingPlatform === 'yahoo' && data.sale_type === 'auction'
+      const categoryReady = yahooAuctionListing
+        ? yahooAuctionReadyForMapping(data.category_mapping_id)
+        : listingPlatform === 'yahoo'
+          ? yahooReadyForMapping(data.category_mapping_id)
+          : mercariReadyForMapping(data.category_mapping_id)
       if (!categoryReady) {
         ElMessage.warning(
-          listingPlatform === 'yahoo'
-            ? t('inventory.yahooCategoryNotConfigured')
-            : t('inventory.mercariCategoryNotConfigured')
+          yahooAuctionListing
+            ? t('inventory.yahooAuctionCategoryNotConfigured')
+            : listingPlatform === 'yahoo'
+              ? t('inventory.yahooCategoryNotConfigured')
+              : t('inventory.mercariCategoryNotConfigured')
         )
         await load({ resetPage: false })
         loadInventoryStats()
@@ -3698,6 +3726,14 @@ export default defineComponent({
         && String(data.shipping_from ?? '').trim() === MERCARI_UNDECIDED_AREA_ID
       ) {
         ElMessage.warning(t('inventory.yahooShippingFromUndecided'))
+        await load({ resetPage: false })
+        loadInventoryStats()
+        return
+      }
+
+      const auctionExtra = yahooAuctionListing ? yahooAuctionPayload(data.yahoo_auction) : {}
+      if (yahooAuctionListing && auctionExtra.buyout_price > 0 && auctionExtra.buyout_price <= Number(data.price || 0)) {
+        ElMessage.warning(t('inventory.yahooAuctionBuyoutTooLow'))
         await load({ resetPage: false })
         loadInventoryStats()
         return
@@ -3754,6 +3790,7 @@ export default defineComponent({
           shipping_days: data.shipping_days || '2_3_days',
           shipping_from_area_id: data.shipping_from ? String(data.shipping_from) : '',
           use_mitm_proxy: true,
+          ...auctionExtra,
         },
         { t },
       )
@@ -3915,7 +3952,8 @@ export default defineComponent({
         image: images[0] || '',
         image_back: images[1] || '',
         dedicated_for: overrides.dedicatedFor || '',
-        listing_qty: listingQty
+        listing_qty: listingQty,
+        yahoo_auction: { ...yahooAuction.value }
       }
 
       listingSubmitting.value = true
@@ -6098,6 +6136,8 @@ export default defineComponent({
       currentTypeYahooReady,
       listingPlatform,
       listingPlatformReady,
+      isYahooAuctionListing,
+      yahooAuction,
       shippingFromIsUndecided,
       DEFAULT_WH_LABEL,
       warehouseGroupKey,

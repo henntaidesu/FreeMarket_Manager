@@ -534,6 +534,7 @@ is the single lookup used by the listing dispatcher.
   revise); Yahoo passes `name` into `_CATEGORY_NTH_JS`. `clean_level_text` (and the page's paste
   handler) strips list numbering, Markdown links and `(→ jp.mercari.com)` so a pasted breadcrumb
   list becomes one level per line.
+- ヤフオク! is the exception: one ID column `yahoo_auction_category_id` (no positions; see Yahoo section).
 - Empty array = not configured. Yahoo 400s up front; **Mercari silently skips category selection**
   (pre-existing asymmetry, not fixed).
 - Positions have no upper bound; only ≥1 is enforced. A wrong value fails at listing time, loudly.
@@ -1291,8 +1292,22 @@ soft-delete, inventory counters and order upsert semantics stay identical across
   the 商品类型映射 page never did (positions, not names, drive the automation). (Auto-scraping
   Yahoo's `/api/v1/categories/{id}/children` was tried and dropped: the endpoint returns
   intermittent 500s under any sustained crawl, so the collected tree came out badly truncated.)
-- Yahoo has no 送料負担 (always seller) and no auction; those fields are hidden in the listing dialogs
-  (`useListingPlatform.js`) and ignored by the backend.
+- Yahoo!フリマ has no 送料負担 (always seller) and no auction; 送料負担 is hidden in the listing dialogs
+  (`useListingPlatform.js`) and ignored by the backend for 即购.
+- **Yahoo account + 販売形式「拍卖」 lists on ヤフオク! instead** (`web_drive/listing/units/post_to_yahoo_auction/`,
+  dispatched in `web_drive_handler/listing.py::post_to_market`). A different, server-rendered form with
+  stable `name`/`id`s (measured 2026-12): category is a single **ID** (`product_type_category_mappings.yahoo_auction_category_id`),
+  preselected via `/sell/jp/show/topsubmit?category=<ID>` → `#updateCategory`; the description is a rich-text
+  iframe written only through the page's global `editor.SetHTML`; 「確認する」 only reaches `/show/preview`, whose
+  validation errors (e.g. category-specific required fields like グレーディング) abort as *not submitted*, and
+  `#auc_preview_submit_up` is the real submit. 配送方式 / 终了日时 (today+1..7 days, hourly; day 7 only up to the
+  current hour) / 即決価格 are dialog-only (`YahooAuctionFields.vue`), **not stored on inventory** — so 售出补挂
+  on a Yahoo account always relists as 即购 (`auto_relist.py`). The completion page (measured, u1255892009) reads
+  「出品手続きが完了しました」 on `/sell/jp/config/submit` and links `/jp/auction/<aID>`, which goes into
+  `result.auction_id`; anything else after the click is `submit_uncertain` (reservation kept). There is **no ヤフオク on-sale / order
+  sync** — the Yahoo on-sale sync reads Yahoo!フリマ's `/my/item/selling` (whether that page lists auctions is
+  unverified); if it doesn't, an auction never binds back to inventory and its listing reservation is freed only by
+  the 6h TTL, while the auction is still live.
 - **配送方法 is an inline radio list, not a sheet**, and its state must be read from
   `input[type=radio]:checked` — `SHIPPING_VENDOR_RADIO` maps `rakuraku`→`YAMATO` /
   `yuuyu`→`JAPAN_POST` (the radio `name` *is* the carrier enum); other values keep the page default.

@@ -15,6 +15,7 @@ from .....db_manage.models.system.product_type_category_mapping import (
     ProductTypeCategoryMappingModel,
     dump_positions,
     load_positions,
+    normalize_auction_category_id,
 )
 
 
@@ -24,6 +25,8 @@ class MappingCreate(PydanticModel):
     mercari_category_positions: Optional[List[Union[int, str]]] = None
     #: 雅虎分类弹层逐级点第 N 个条目，如 [8, 2, 5, 1]
     yahoo_category_positions: Optional[List[Union[int, str]]] = None
+    #: ヤフオク!分类 ID，如 "27817"
+    yahoo_auction_category_id: Optional[str] = None
     description: Optional[str] = None
 
 
@@ -31,7 +34,19 @@ class MappingUpdate(PydanticModel):
     product_type: Optional[str] = None
     mercari_category_positions: Optional[List[Union[int, str]]] = None
     yahoo_category_positions: Optional[List[Union[int, str]]] = None
+    yahoo_auction_category_id: Optional[str] = None
     description: Optional[str] = None
+
+
+def _auction_category_id(raw: Optional[str]) -> Optional[str]:
+    """录入值 → 落库值；填了但解析不出数字 ID 就 400，免得出品时才发现没配上。"""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    cid = normalize_auction_category_id(text)
+    if not cid:
+        raise HTTPException(status_code=400, detail="ヤフオク分类 ID 须为数字")
+    return cid
 
 
 def _serialize(mapping: ProductTypeCategoryMappingModel) -> dict:
@@ -39,6 +54,9 @@ def _serialize(mapping: ProductTypeCategoryMappingModel) -> dict:
     data = mapping.to_dict()
     for column in PLATFORM_POSITION_COLUMNS.values():
         data[column] = load_positions(data.get(column))
+    data["yahoo_auction_category_id"] = normalize_auction_category_id(
+        data.get("yahoo_auction_category_id")
+    )
     return data
 
 
@@ -88,6 +106,7 @@ def create_mapping(data: MappingCreate):
             product_type=product_type,
             mercari_category_positions=dump_positions(data.mercari_category_positions),
             yahoo_category_positions=dump_positions(data.yahoo_category_positions),
+            yahoo_auction_category_id=_auction_category_id(data.yahoo_auction_category_id),
             description=data.description,
         )
         if row.save():
@@ -110,6 +129,8 @@ def update_mapping(pk_mapping_id: str, data: MappingUpdate):
         row.mercari_category_positions = dump_positions(data.mercari_category_positions)
     if data.yahoo_category_positions is not None:
         row.yahoo_category_positions = dump_positions(data.yahoo_category_positions)
+    if data.yahoo_auction_category_id is not None:
+        row.yahoo_auction_category_id = _auction_category_id(data.yahoo_auction_category_id)
     if data.description is not None:
         row.description = data.description
     row.save()
