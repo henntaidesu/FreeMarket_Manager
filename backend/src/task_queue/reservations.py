@@ -7,11 +7,12 @@
 占用一直持有到**在售同步把新挂牌绑回该库存**（``on_sale_quantity`` +1）才核销，而不是出品任务
 一跑完就释放。否则「出品完成 → 在售同步尚未跑 → 可上架又涨回来」，用户会重复出品。
 
-释放的四个时机：
+释放的五个时机：
   1. 出品任务失败且**未点到「出品する」** → 立即 ``release``（确未挂牌）；
   2. 出品成功 / 结果不确定（submit_uncertain）→ **继续持有**，等在售同步；
   3. 在售同步绑定 → ``inventory_counters._adjust_on_sale(+n)`` 调 ``consume``；
-  4. TTL 兜底 → ``sweep_stale``：超时（默认 6h）强制释放并写系统日志告警，
+  4. 结果不确定且任务结束后有一次完整在售同步没见到新挂牌 → ``release_after_list_sync``；
+  5. TTL 兜底 → ``sweep_stale``：超时（默认 6h）强制释放并写系统日志告警，
      防暗号丢失导致该商品的可上架被永久锁死。
 
 ``use_mercari/auto_relist.py`` 的自动补挂**也走这本台账**：它不再自己跑 ``post_to_market``，
@@ -315,6 +316,114 @@ def sweep_stale() -> int:
             )
         except Exception:
             log.debug("[reservations] 写超时释放日志失败", exc_info=True)
+    return freed
+
+
+# 出品结果拿不准的任务，任务结束到在售同步开始之间留的余量（秒）：抵消两端时钟误差
+_UNCERTAIN_CREATED_MARGIN_SEC = 600
+
+
+def _is_uncertain(task: Dict, result_raw) -> bool:
+    """这条出品任务是否「不知道挂没挂上」：成功但结果不确定，或失败/取消后仍持有占用。
+
+    确认已提交的（submitted）不算——那种在售同步找不到是绑定问题，仍交给 TTL 告警。
+    """
+    if task["status"] in ("failed", "canceled"):
+        return True
+    if task["status"] != "success":
+        return False
+    try:
+        result = json.loads(result_raw) if result_raw else {}
+    except (TypeError, ValueError):
+        return False
+    return isinstance(result, dict) and bool(result.get("submit_uncertain"))
+
+
+def release_after_list_sync(
+    account_id: int,
+    seller_key: str,
+    fetch_started_at: int,
+    capture_complete: bool,
+) -> int:
+    """一次**完整**的在售同步（含新增详情绑定）跑完后，释放该账号「结果不确定」出品的占用。
+
+    条件全部满足才释放：
+      · 本次在售列表抓取完整（与缺席软删同一道闸门）；
+      · 任务在本次抓取开始**之前**就已结束（否则新挂牌可能还没出现在列表里）；
+      · 该卖家没有「出品时刻 ≥ 任务开始」却仍未绑回库存的在售行——有的话可能正是这次的挂牌，
+        只是详情绑定失败，释放会诱导重复出品，留给 TTL。
+    返回释放的件数。全程吞异常：失败只是退回到等 TTL。
+    """
+    if not capture_complete:
+        return 0
+    freed = 0
+    try:
+        db = DatabaseManager()
+        for task in _held_tasks():
+            if task["status"] in ("pending", "running"):
+                continue
+            if not task["finished_at"] or task["finished_at"] >= int(fetch_started_at):
+                continue
+            rows = db.execute_query(
+                "SELECT [payload], [result], [started_at] FROM [task_queue] WHERE [id] = ?",
+                (task["id"],),
+            ) or []
+            if not rows:
+                continue
+            payload_raw, result_raw, started_at = rows[0]
+            try:
+                payload = json.loads(payload_raw) if payload_raw else {}
+            except (TypeError, ValueError):
+                payload = {}
+            try:
+                if int(payload.get("account_id") or 0) != int(account_id):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if not _is_uncertain(task, result_raw):
+                continue
+            since = int(started_at or task["created_at"]) - _UNCERTAIN_CREATED_MARGIN_SEC
+            unbound = db.execute_query(
+                """
+                SELECT COUNT(*) FROM [on_sale_items]
+                WHERE TRIM([seller_id]) = TRIM(?) AND COALESCE([is_delete], 0) = 0
+                  AND COALESCE([counted_on_sale], 0) = 0 AND COALESCE([created], 0) >= ?
+                """,
+                (str(seller_key), since),
+            ) or [(0,)]
+            if int(unbound[0][0] or 0) > 0:
+                log.info(
+                    "[reservations] 任务 #%s 结果不确定，但卖家 %s 有未绑定的新挂牌，继续持有占用",
+                    task["id"], seller_key,
+                )
+                continue
+            to_release = _remaining_release_ids(task)
+            if to_release:
+                release(to_release)
+            _set_reserved_qty(task["id"], 0)
+            freed += len(to_release)
+            log.warning(
+                "[reservations] 任务 #%s 结果不确定，完整在售同步未见新挂牌，已释放占用：%s",
+                task["id"], to_release,
+            )
+            try:
+                from ..db_manage.models.system.system_log import SystemLogModel
+
+                SystemLogModel.add(
+                    category="listing",
+                    level="warning",
+                    message=f"出品结果不确定，在售同步未见新挂牌，已释放预扣减：任务 #{task['id']}（商品 {to_release}）",
+                    detail={
+                        "task_id": task["id"],
+                        "account_id": int(account_id),
+                        "inventory_ids": to_release,
+                        "fetch_started_at": int(fetch_started_at),
+                    },
+                )
+            except Exception:
+                log.debug("[reservations] 写释放日志失败", exc_info=True)
+    except Exception:
+        log.exception("[reservations] 在售同步后释放不确定出品占用失败 account=%s", account_id)
     return freed
 
 

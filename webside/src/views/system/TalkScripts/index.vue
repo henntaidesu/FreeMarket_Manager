@@ -127,7 +127,8 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/notify'
 import { Search, CopyDocument, Edit, Delete, Plus, Select } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { talkScriptApi } from '@/api/index.js'

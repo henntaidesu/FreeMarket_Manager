@@ -253,6 +253,7 @@ async def delete_mercari_item(
             page,
             capture_since_ms=capture_since_ms,
             timeout=max(90, element_timeout_ms // 1000),
+            account_id=account_id,
         )
         result["sync"] = sync_stats
         result["url_after_delete"] = page.url

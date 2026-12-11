@@ -1,7 +1,7 @@
 /**
  * 统一提示入口（替代 element-plus 的 ElMessage 居中提示）
  *
- * - 改为右侧卡片拉出提示（ElNotification，position: top-right）。
+ * - 改为右侧卡片拉出提示（ElNotification，position: bottom-right）。
  * - 每条提示同时上报后端「操作日志」(category='operation')，由后端从登录令牌识别用户。
  *
  * 用法与 ElMessage 完全一致，调用点无需改动：
@@ -101,7 +101,7 @@ function show(defaultType, arg) {
     type,
     title: (isObj && arg.title) || levelTitle(type),
     message,
-    position: 'top-right',
+    position: 'bottom-right',
     duration,
     onClose: () => activeNotifyKeys.delete(key)
   })

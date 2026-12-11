@@ -99,7 +99,7 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/notify'
 import { configApi } from '@/api/index.js'
 import { encodeMgmtId, setCipherMode } from '@/utils/mgmtIdCipher.js'
 

@@ -100,13 +100,19 @@ function stripMountPath(p, mount) {
 
 // 没带槽位的请求若来自某个槽位的页面（Referer 里有 /__acct/<槽位>/），就是注入脚本没兜住的
 // 根相对地址：307 回该槽位（保留方法与请求体）。
+// 返回要补回的前缀（槽位，页面在 /__p/<主机>/ 下时连同这一段），没有返回 ""。
+// 雅虎登录页在 /__p/login.yahoo.co.jp/ 下，它的表单 action="/config/login/attempt" 只补槽位的话
+// 会被发到站点默认主机。
 function slotFromReferer(req, host) {
   const ref = String(req.headers["referer"] || "");
   let u;
   try { u = new URL(ref); } catch { return ""; }
   if (u.host !== host) return "";
-  const m = u.pathname.match(/\/__acct\/([^/]+)(?:\/|$)/);
-  return m && SLOT_RE.test(m[1]) ? m[1] : "";
+  const m = u.pathname.match(/\/__acct\/([^/]+)(\/__p\/([^/]+))?(?:\/|$)/);
+  if (!m || !SLOT_RE.test(m[1])) return "";
+  let pfx = `${BASE}/${ACCT_SEG}/${m[1]}`;
+  if (m[3] && /^[a-z0-9.-]+$/i.test(m[3])) pfx += `/__p/${m[3]}`;
+  return pfx;
 }
 
 // 针对性 JS 文本替换：干掉硬编码 host 检查 / 强制跳转等。默认空，按需补。
@@ -394,7 +400,7 @@ const handler = async (req, res) => {
       const s = slotFromReferer(req, PROXY_HOST);
       if (s) {
         res.writeHead(307, {
-          location: `${BASE}/${ACCT_SEG}/${s}${rel}${reqUrl.search}`,
+          location: `${s}${rel}${reqUrl.search}`,
           "cache-control": "no-store",
         });
         return res.end();
@@ -439,12 +445,12 @@ const handler = async (req, res) => {
           (String(v).includes(PORTAL_MARK) || String(v).includes(ACCT_SEG))) continue;
       fwd[k] = v;
     }
-    if (fwd["origin"]) fwd["origin"] = `https://${site.host}`;
-    if (fwd["referer"]) {
-      fwd["referer"] = fwd["referer"]
-        .split(PROXY_HOST).join(site.host)
-        .replace(new RegExp(`^https?://${escapeReg(site.host)}${escapeReg(mount)}(?:/__p/[^/]+)?(?=/|$)`), "https://" + site.host);
-    }
+    // Origin / Referer 还原成「发起请求的那个页面」在上游的真实地址。页面可能在 /__p/<主机>/ 底下
+    // （雅虎登录页在 login.yahoo.co.jp），一律写成站点默认主机的话，登录接口的来源校验对不上，
+    // 提交手机号就回「予期せぬエラー」。
+    const pageUrl = upstreamPageUrl(fwd["referer"], PROXY_HOST, mount, site);
+    if (fwd["origin"]) fwd["origin"] = pageUrl ? new URL(pageUrl).origin : `https://${site.host}`;
+    if (fwd["referer"]) fwd["referer"] = pageUrl || `https://${site.host}/`;
 
     // 8) body
     const hasBody = !["GET", "HEAD"].includes(req.method);
@@ -485,7 +491,9 @@ const handler = async (req, res) => {
     // 10) HTML：注入运行时劫持脚本 + 改写绝对 URL 属性
     if (ctype.includes("text/html")) {
       let html = await resp.text();
-      html = injectAndRewriteHtml(html, PROXY_HOST, site, sess.gen, mt);
+      // 页面在 /__p/<主机>/ 下时，它的根相对地址属于那台主机，补前缀要连这一段一起补
+      const local = mount + (/^\/__p\//.test(rel) ? `/__p/${upstreamHost}` : "");
+      html = injectAndRewriteHtml(html, PROXY_HOST, site, sess.gen, { ...mt, local });
       res.writeHead(resp.status, outHeaders);
       return res.end(html);
     }
@@ -847,6 +855,20 @@ function toProxyUrl(absUrl, proxyHost, site, mount) {
   }
 }
 
+// 浏览器发来的 Referer（本代理上的地址）→ 该页面在上游的绝对地址；认不出返回 ""。
+function upstreamPageUrl(referer, proxyHost, mount, site) {
+  let u;
+  try { u = new URL(String(referer || "")); } catch { return ""; }
+  if (u.host !== proxyHost) return "";
+  const p = stripMountPath(u.pathname, mount);
+  const m = p.match(/^\/__p\/([^/]+)(\/.*)?$/);
+  if (m) {
+    if (!isAllowedUpstreamHost(m[1], site)) return "";
+    return `https://${m[1]}${m[2] || "/"}${u.search}`;
+  }
+  return `https://${site.host}${p}${u.search}`;
+}
+
 // ---------------- 头处理 ----------------
 function stripSecurityHeaders(h) {
   for (const k of Object.keys(h)) {
@@ -923,6 +945,7 @@ function rewriteLocation(h, upstreamHost, proxyHost, site, mount) {
 // ---------------- HTML 注入 + 属性改写 ----------------
 function injectAndRewriteHtml(html, proxyHost, site, gen, mt) {
   const { mount } = mt;
+  const local = mt.local || mount;
   // 根相对地址补上挂载点（槽位 / 子路径），否则点出去就离开了本账号的 Cookie 路径
   const underMount = (v) => v === mount || v.startsWith(mount + "/");
   // 直连 CDN 的静态资源（见 STATIC_ASSET_RE）摘掉 crossorigin：带着它浏览器要做 CORS 校验，
@@ -934,7 +957,7 @@ function injectAndRewriteHtml(html, proxyHost, site, gen, mt) {
     let nv = val;
     if (/^https?:\/\//i.test(val)) nv = toProxyUrl(val, proxyHost, site, mount);
     else if (val.startsWith("//")) nv = toProxyUrl("https:" + val, proxyHost, site, mount);
-    else if (mount && val.startsWith("/") && !underMount(val)) nv = mount + val;
+    else if (local && val.startsWith("/") && !underMount(val)) nv = local + val;
     return `${attr}=${q}${nv}${q}`;
   });
   html = html.replace(/\bsrcset\s*=\s*("|')(.*?)\1/gi, (full, q, val) => {
@@ -946,7 +969,7 @@ function injectAndRewriteHtml(html, proxyHost, site, gen, mt) {
       let nu = url;
       if (/^https?:\/\//i.test(url)) nu = toProxyUrl(url, proxyHost, site, mount);
       else if (url.startsWith("//")) nu = toProxyUrl("https:" + url, proxyHost, site, mount);
-      else if (mount && url.startsWith("/") && !underMount(url)) nu = mount + url;
+      else if (local && url.startsWith("/") && !underMount(url)) nu = local + url;
       return nu + desc;
     }).join(", ");
     return `srcset=${q}${nv}${q}`;
@@ -1040,6 +1063,15 @@ function buildClientScript(proxyHost, site, gen, mt) {
   var PFX=EXT+MOUNT,ROOT=location.host+PFX;
   var RE=new RegExp(${JSON.stringify(site.reSrc)},"i");
   function under(p,pre){return p===pre||p.indexOf(pre+"/")===0;}
+  // 页面本身在 /__p/<主机>/ 下（雅虎登录页在 login.yahoo.co.jp）时，它的根相对地址
+  // （fetch("/api/v2/id_check")）属于那台主机，补前缀要连这一段一起补，否则会被发到站点默认主机。
+  var LOCAL=PFX;
+  (function(){
+    var lp=location.pathname;
+    if(!under(lp,PFX)) return;
+    var segs=lp.slice(PFX.length).split("/");
+    if(segs[1]==="__p"&&segs[2]) LOCAL=PFX+"/__p/"+segs[2];
+  })();
   // 本源上的地址补回挂载点：页面（Next 的 pushState / RSC 请求 / location.assign）以为自己在
   // 上游根路径上，拼出来的都是 /item/xxx，不补就离开了本账号的 Cookie 路径。
   // 经门户打开时只动门户前缀底下的（门户自己的 /api/... 不能碰），根相对的由门户先折进来。
@@ -1049,7 +1081,7 @@ function buildClientScript(proxyHost, site, gen, mt) {
     if(under(p,PFX)) return input;
     if(EXT){ if(!under(p,EXT)) return input; p=p.slice(EXT.length)||"/"; }
     if(BASE&&under(p,BASE)) p=p.slice(BASE.length)||"/";
-    return u.protocol+"//"+u.host+PFX+p+u.search+u.hash;
+    return u.protocol+"//"+u.host+LOCAL+p+u.search+u.hash;
   }
   // /_next/static/ 直连 CDN（服务端 STATIC_ASSET_RE 的同一口径），运行时插入的 script/link
   // 也得摘掉 crossorigin，否则 CDN 的 CORS 不放行本代理的源。
@@ -1174,10 +1206,6 @@ function buildClientScript(proxyHost, site, gen, mt) {
 }
 
 // ---------------- utils ----------------
-function escapeReg(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 // 同名取第一条：浏览器按 Path 由长到短排，第一条就是本槽位的那份（旧版根路径上残留的排在后面）。
 function parseCookies(req) {
   const out = {};

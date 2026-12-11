@@ -394,6 +394,7 @@ async def sync_on_sale_from_listings_browser_page(
     *,
     capture_since_ms: int,
     timeout: int = 90,
+    account_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     删除商品后浏览器跳转到出品一覧页时：复用当前有头会话 + MITM，
@@ -438,4 +439,13 @@ async def sync_on_sale_from_listings_browser_page(
         stats.get("inserted_item_ids") or [],
     )
     stats["sync_source"] = "listings_page_after_delete"
+
+    # 结果不确定的出品：完整同步 + 新增详情绑定之后仍没见到挂牌 → 释放预扣减
+    if account_id is not None:
+        from ....task_queue.reservations import release_after_list_sync
+
+        stats["uncertain_released"] = release_after_list_sync(
+            int(account_id), seller_key, int(capture_since_ms) // 1000,
+            bool(stats.get("capture_complete")),
+        )
     return stats

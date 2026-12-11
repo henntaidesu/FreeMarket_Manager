@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from ...web_drive.core.yahoo_session import YAHOO_BASE_URL, yahoo_automation_browser
@@ -244,6 +245,7 @@ async def sync_yahoo_on_sale_items(
     key = str(seller_key or "").strip() or await resolve_yahoo_seller_id(aid)
 
     report("fetch_list", "正在读取雅虎在售列表…")
+    fetch_started_at = int(time.time())
     fetched = await fetch_yahoo_selling_items(aid)
 
     report("write_db", f"正在写入本地（{len(fetched['items'])} 件）…")
@@ -264,4 +266,11 @@ async def sync_yahoo_on_sale_items(
         except Exception as exc:  # noqa: BLE001 详情失败不该让整次同步失败
             log.warning("[yahoo_on_sale] 新增商品详情补抓失败：%s", exc)
             stats["detail"] = {"error": str(exc)[:200]}
+
+    # 结果不确定的出品：完整同步 + 新增详情绑定之后仍没见到挂牌 → 释放预扣减
+    from ...task_queue.reservations import release_after_list_sync
+
+    stats["uncertain_released"] = release_after_list_sync(
+        aid, key, fetch_started_at, bool(stats.get("capture_complete")),
+    )
     return stats

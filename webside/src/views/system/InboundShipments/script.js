@@ -1,6 +1,7 @@
 import { defineComponent, ref, computed, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/notify'
 import { inboundShipmentApi, inventoryApi, warehouseApi } from '@/api/index.js'
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner.js'
 import { parseQtyQr, parseWarehouseQr } from '@/utils/warehouseQr.js'

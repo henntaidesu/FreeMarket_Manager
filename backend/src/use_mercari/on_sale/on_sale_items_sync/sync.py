@@ -148,6 +148,7 @@ def apply_on_sale_list_sync(
     stats["marked_deleted"] = marked_deleted
     stats["restored"] = restored
     stats["has_next"] = meta.get("has_next", False)
+    stats["capture_complete"] = capture_complete
     stats["total_item_count"] = meta.get("total_item_count", len(items))
     return stats
 
@@ -237,6 +238,13 @@ async def sync_on_sale_items_from_mercari(
                     f"正在按本地说明重建库存关联 {idx}/{total_existing}…",
                 )
     stats["relinked_existing"] = relinked
+
+    # 结果不确定的出品：完整同步 + 新增详情绑定之后仍没见到挂牌 → 释放预扣减
+    from ....task_queue.reservations import release_after_list_sync
+
+    stats["uncertain_released"] = release_after_list_sync(
+        int(aid), seller_key, since_ms // 1000, bool(stats.get("capture_complete")),
+    )
 
     report(
         "done",

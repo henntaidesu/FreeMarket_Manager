@@ -1,5 +1,6 @@
 import { defineComponent, computed, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/notify'
 import { useI18n } from 'vue-i18n'
 import { purchaseUrl } from '@/utils/purchaseUrl.js'
 import { purchaseApi, settlementApi, shopAccountApi } from '@/api/index.js'
