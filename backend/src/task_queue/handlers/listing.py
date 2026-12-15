@@ -214,8 +214,12 @@ async def handle_listing(task: Dict[str, Any]) -> Dict[str, Any]:
 
     submitted = data.get("submitted") is True
     # 已点过「出品する」但结果未确认：挂牌可能已生成，绝不能当失败重来。
-    # submit_error 不在此列：它只在「出品する」点击本身抛错时写入，即按钮未被点到
-    uncertain = bool(data.get("submit_clicked") or data.get("submit_uncertain"))
+    # submit_error 不在此列：它只在「出品する」点击本身抛错时写入，即按钮未被点到。
+    # submit_rejected：点了但平台当场弹窗拒绝（雅虎出品校验），页面没离开出品页，确未挂牌
+    uncertain = bool(
+        (data.get("submit_clicked") or data.get("submit_uncertain"))
+        and not data.get("submit_rejected")
+    )
     failures = _collect_failures(data)
     url_trail = [str(x) for x in (data.get("url_trail") or [])]
 

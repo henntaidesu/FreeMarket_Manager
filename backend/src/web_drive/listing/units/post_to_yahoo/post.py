@@ -39,6 +39,41 @@ log = logging.getLogger(__name__)
 
 _LOGIN_URL_MARKERS = ("login.yahoo.co.jp", "account.edit.yahoo.co.jp")
 
+#: 点击「出品する」后的结果：成功文案或离开 /item/add → ``"ok"``；
+#: 出现首行为「エラー」且带「OK」按钮的弹窗 → ``{error: 弹窗正文}``；都没有 → 继续等。
+#: 弹窗 DOM 没有稳定的 role / 类名，只认「エラー」文字叶子 + 同一祖先里的 OK 按钮。
+_SUBMIT_OUTCOME_JS = """(texts) => {
+    const body = document.body ? document.body.innerText : '';
+    if (texts.some((t) => body.includes(t))) return 'ok';
+    if (!location.pathname.includes('/item/add')) return 'ok';
+    const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none';
+    };
+    const titles = [...document.querySelectorAll('body *')].filter((el) =>
+        el.children.length === 0 && (el.textContent || '').trim() === 'エラー' && visible(el));
+    for (const t of titles) {
+        for (let box = t.parentElement; box && box !== document.body; box = box.parentElement) {
+            const ok = [...box.querySelectorAll('button, [role="button"], a')]
+                .find((b) => (b.innerText || '').trim() === 'OK' && visible(b));
+            if (!ok) continue;
+            const lines = (box.innerText || '').split('\\n').map((s) => s.trim())
+                .filter((s) => s && s !== 'エラー' && s !== 'OK');
+            return { error: lines.join(' ') };
+        }
+    }
+    return false;
+}"""
+
+#: 关掉「エラー」弹窗（点 OK），只为截图 / 人工接管时页面干净，失败无妨
+_DISMISS_ERROR_DIALOG_JS = """() => {
+    const ok = [...document.querySelectorAll('button, [role="button"], a')]
+        .find((b) => (b.innerText || '').trim() === 'OK');
+    if (ok) ok.click();
+}"""
+
 
 async def _ensure_logged_in(page: Any) -> None:
     """雅虎掉登录时 /item/add 会渲染成「ログイン」引导页（或直接跳登录域）。"""
@@ -227,27 +262,41 @@ async def _run_form(
     except Exception:
         pass
 
-    # ── 11. 结果判定：成功文案 或 离开 /item/add ── #
+    # ── 11. 结果判定：成功文案 / 离开 /item/add / 「エラー」弹窗 ── #
     try:
-        await page.wait_for_function(
-            """(texts) => {
-                const body = document.body ? document.body.innerText : '';
-                if (texts.some((t) => body.includes(t))) return true;
-                return !location.pathname.includes('/item/add');
-            }""",
+        handle = await page.wait_for_function(
+            _SUBMIT_OUTCOME_JS,
             arg=list(SUBMIT_SUCCESS_TEXTS),
             timeout=SUBMIT_CONFIRM_TIMEOUT_MS,
         )
+        outcome = await handle.json_value()
+    except Exception as exc:
+        outcome = exc
+
+    if isinstance(outcome, dict) and outcome.get("error") is not None:
+        # 雅虎的出品校验（如「ノークレームノーリターン」等禁用表现）在点击后以弹窗拒绝，
+        # 页面仍停在 /item/add——确未挂牌，标记 submit_rejected 让任务按失败处理并释放预扣减
+        message = str(outcome.get("error") or "").strip() or "（弹窗无内容）"
+        result["submit_rejected"] = True
+        result["url_after_submit"] = page.url
+        try:
+            await page.evaluate(_DISMISS_ERROR_DIALOG_JS)
+        except Exception:
+            pass
+        _abort_listing(result, report, step="submit", label_zh="出品提交",
+                       error_key="submit_error", exc=f"雅虎拒绝出品：{message}")
+
+    if outcome == "ok":
         result["submitted"] = True
         result["url_after_submit"] = page.url
         log.info("[post_to_yahoo] 出品成功，落地页：%s", page.url)
-    except Exception as exc:
+    else:
         result["url_after_submit"] = page.url
         result["submit_uncertain"] = True
-        result["submit_uncertain_message"] = str(exc)
+        result["submit_uncertain_message"] = str(outcome)
         log.warning(
             "[post_to_yahoo] 已点击出品但未在 %dms 内确认结果（按不确定处理）：%s",
-            SUBMIT_CONFIRM_TIMEOUT_MS, exc,
+            SUBMIT_CONFIRM_TIMEOUT_MS, outcome,
         )
         report("submit_uncertain", "已点击出品但未确认结果，将通过在售对账判定是否已上架")
 
