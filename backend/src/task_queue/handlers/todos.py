@@ -335,11 +335,11 @@ async def handle_shipping_qr(task: Dict[str, Any]) -> Dict[str, Any]:
             result = await _run_yahoo_shipping_qr(task, todo_id, account_id, photo_path)
         else:
             result = await _run_mercari_shipping_qr(task, todo_id, account_id, photo_path)
-    except Exception:
+    except Exception as exc:
         # 任何一步失败：把行退回「待发货」并**保留照片**，用户在列表里能看到当时扫的是哪个码。
         # 虚拟发货的意图（``virtual_ship_state='pending'``）**不清**：失败后的「重新扫码」
         # 是从库里重新入队的，清掉它这单就悄悄变成普通发货了。
-        mark_ship_failed(todo_id)
+        mark_ship_failed(todo_id, str(getattr(exc, "detail", "") or exc))
         raise
 
     # 平台侧已确认通知买家。是不是虚拟发货看**库里的意图**，不看 payload——入队与执行之间
@@ -416,6 +416,7 @@ async def _run_mercari_shipping_qr(
     """
     from ...use_mercari.get_to_du_list.transaction_detail.wait_shipping.qr_scan import (
         SCAN_TIMEOUT_SEC,
+        describe_scan_error,
     )
     from ...use_mercari.get_to_du_list.transaction_detail import (
         confirm_change_shipping_method,
@@ -483,6 +484,9 @@ async def _run_mercari_shipping_qr(
                 scan = await feed_photo_until_scanned(
                     todo_id, photo, timeout_sec=timeout_sec, progress_job_id=jid
                 )
+            if scan.get("error"):
+                # 煤炉扫描页弹了错误框（例如这张码已在别的交易登记过）：照片没问题，重拍也没用
+                raise RuntimeError(describe_scan_error(scan["error"]))
             if not scan.get("done"):
                 raise RuntimeError(
                     f"煤炉扫描器未能认下这个二维码（已尝试 {scan.get('elapsed_sec')}s）。"

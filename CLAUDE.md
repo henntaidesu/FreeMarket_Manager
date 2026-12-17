@@ -1377,6 +1377,11 @@ glared. `scan.via` records which layer won. `MERCARI_QR_INJECT_RESULT=0` disable
 Tasks queued before `qr_text` existed still fall back to feeding the original photo.
 `todo_items.ship_qr_text` keeps the decoded text **even on success**, when the photo is deleted —
 it is then the only local record of which code shipped.
+If Mercari reads the code but **rejects** it (error dialog, e.g. 「この2次元コードはすでに別の取引で登録、発送されているため利用できません」),
+`qr_scan.push_remote_camera_frame` reports it as `error` (never `done`), both scan layers stop at once, and the
+task fails with `describe_scan_error`'s reason, saved to `todo_items.ship_qr_error` (cleared by `mark_shipping`)
+and shown in the 待发货 list / 处理 dialog. The dialog's DOM is unverified live: any visible
+`role=dialog` whose text looks like an error, plus a body-text match on that one known phrase.
 
 **退货申请的阶段 (`transaction_detail/cancellation.py`)** — a `CancellationRequested` todo is two
 different pages depending on `transaction_evidences/get` → `cancel_request.status` (verified live,

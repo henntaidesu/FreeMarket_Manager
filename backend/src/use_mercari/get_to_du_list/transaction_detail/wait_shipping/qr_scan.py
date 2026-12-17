@@ -24,6 +24,67 @@ _SCAN_START_BUTTON_TEXT = "QRコードをスキャンする"
 # 読み取り成功後の交易ページ上の発送確定 UI
 _SCAN_OK_TEXT = "読み取りが正しく完了しました"
 
+# 扫描页读到码后煤炉拒收时弹的错误框（实测文案：「エラー / この2次元コードはすでに別の取引で
+# 登録、発送されているため利用できません。 / OK」）。DOM 结构未实测，所以先找可见且像报错的
+# 对话框（含 open shadow root），找不到再按已知拒收句兜底。返回去掉标题/按钮后的正文，没有则 ''。
+_SCAN_ERROR_JS = r"""
+() => {
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+  };
+  const textOf = (el) => {
+    let t = el.innerText || '';
+    if (el.shadowRoot) t += '\n' + (el.shadowRoot.textContent || '');
+    return t.trim();
+  };
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll('*')) {
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+    }
+  }
+  // 只认像报错的对话框：别的弹窗（引导、活动）误判会把能成功的发货中止掉
+  const isError = (t) => /エラー|できません|失敗/.test(t);
+  for (const root of roots) {
+    for (const el of root.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')) {
+      if (!visible(el)) continue;
+      const t = textOf(el);
+      if (t && isError(t)) return t;
+    }
+  }
+  const body = (document.body && document.body.innerText) || '';
+  const m = body.match(/[^\n]*すでに別の取引で登録[^\n]*/);
+  return m ? m[0].trim() : '';
+}
+"""
+
+_SCAN_ERROR_NOISE = {"エラー", "OK", "ok", "閉じる", "キャンセル"}
+
+#: 已知的煤炉拒收文案 → 给用户看的原因
+_KNOWN_SCAN_ERRORS = (
+    (
+        "すでに別の取引で登録",
+        "这张二维码已经在别的交易登记并发货过了（每张発送用シール / 専用箱只能用一次）。"
+        "照片本身没问题，请换一张新的シール / 専用箱重新拍照。",
+    ),
+)
+
+
+def _clean_scan_error(text: str) -> str:
+    lines = [ln.strip() for ln in str(text or "").splitlines()]
+    return "".join(ln for ln in lines if ln and ln not in _SCAN_ERROR_NOISE)
+
+
+def describe_scan_error(text: str) -> str:
+    """煤炉扫描页的错误框原文 → 任务失败信息（已知文案翻成原因，未知的原样带上）。"""
+    for needle, reason in _KNOWN_SCAN_ERRORS:
+        if needle in text:
+            return f"煤炉拒收了这个二维码：{reason}（煤炉原文：{text}）"
+    return f"煤炉扫描页报错，未发送任何通知：{text}"
+
+
 #: 喂图等待煤炉读出的超时（秒）。静态照片能读就是一两秒的事；读不出再等也没用，
 #: 与其让任务挂在那里，不如尽快失败让用户重拍。
 SCAN_TIMEOUT_SEC = 10.0
@@ -181,6 +242,7 @@ async def push_remote_camera_frame(
       - ``on_scanner``: 仍在 /qr_code_scanner（继续推流）
       - ``done``: 已离开扫描页回到 /transaction/（读取成功）
       - ``pushed``: 本帧是否成功写入页面 canvas
+      - ``error``: 煤炉弹出的错误框正文（读到码但拒收），没有则 ''。有错误时 ``done`` 恒为 False
     """
     todo = TodoItemModel.find_by_id(id=int(todo_id))
     if not todo:
@@ -201,8 +263,19 @@ async def push_remote_camera_frame(
     on_scanner = "/qr_code_scanner" in url
     done = (not on_scanner) and "/transaction/" in url
 
+    # 错误框不管停在扫描页还是被带回交易页都要认：带着拒收的码往下走会去点発送通知
+    error = ""
+    if on_scanner or done:
+        try:
+            error = _clean_scan_error(await page.evaluate(_SCAN_ERROR_JS))
+        except Exception as exc:
+            log.debug("[qrcam] 读取错误框失败: %s", exc)
+    if error:
+        log.warning("[qrcam] todo=%s 煤炉扫描页报错: %s", todo_id, error)
+        done = False
+
     pushed = False
-    if frame and on_scanner:
+    if frame and on_scanner and not error:
         try:
             pushed = bool(
                 await page.evaluate(
@@ -221,6 +294,7 @@ async def push_remote_camera_frame(
         "done": done,
         "url": url,
         "pushed": pushed,
+        "error": error,
     }
 
 async def feed_photo_until_scanned(
@@ -242,7 +316,8 @@ async def feed_photo_until_scanned(
 
     读取成功的判定沿用既有口径：页面离开 ``/qr_code_scanner`` 回到 ``/transaction/``。
 
-    :returns: ``{done, elapsed_sec, pushes, url}``；``done=False`` 表示超时未读出。
+    :returns: ``{done, elapsed_sec, pushes, url}``；``done=False`` 表示超时未读出，
+        带 ``error`` 则是煤炉读出后拒收（错误框正文）。
     """
     def report(step: str, label: str) -> None:
         if progress_job_id:
@@ -262,6 +337,11 @@ async def feed_photo_until_scanned(
         last_url = str(res.get("url") or "")
         if res.get("pushed"):
             pushes += 1
+        if res.get("error"):
+            # 煤炉读到了码但拒收：再喂同一张码只会重复报错
+            elapsed = round(loop.time() - started, 1)
+            return {"done": False, "error": res["error"], "elapsed_sec": elapsed,
+                    "pushes": pushes, "url": last_url}
         if res.get("done"):
             elapsed = loop.time() - started
             log.info(

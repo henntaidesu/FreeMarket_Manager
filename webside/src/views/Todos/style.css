@@ -1529,6 +1529,18 @@
   margin-top: 2px;
   font-size: 11px;
   color: var(--el-color-danger);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.detail-shipqr__error {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-color-danger);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 /* 扫码结果原文：列只有 150px，截断显示，完整值在 title 上 */
 /* 虚拟发货列表：码只摆末 6 位，放大到能隔着一臂距离对贴纸 */

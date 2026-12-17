@@ -226,8 +226,12 @@
               class="cell-ship-qr-text"
               :title="`${t('todos.shipQrText')}: ${row.ship_qr_text}`"
             >{{ row.ship_qr_text }}</div>
-            <div v-if="row.ship_qr_state === 'failed'" class="cell-ship-failed">
-              {{ t('todos.shipQrFailedHint') }}
+            <div
+              v-if="row.ship_qr_state === 'failed'"
+              class="cell-ship-failed"
+              :title="row.ship_qr_error || ''"
+            >
+              {{ row.ship_qr_error || t('todos.shipQrFailedHint') }}
             </div>
             <div v-else-if="row.ship_qr_scanned_at" class="cell-scanned-at">
               {{ displayTs(row.ship_qr_scanned_at) }}
@@ -657,6 +661,9 @@
                   size="small"
                   effect="light"
                 >{{ shipQrFailed ? t('todos.kind.shipFailed') : t('todos.kind.scanned') }}</el-tag>
+              </div>
+              <div v-if="shipQrFailed && currentRow?.ship_qr_error" class="detail-shipqr__error">
+                {{ currentRow.ship_qr_error }}
               </div>
               <el-image
                 class="detail-shipqr__img"

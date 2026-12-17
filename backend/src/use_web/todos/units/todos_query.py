@@ -129,6 +129,7 @@ _LIST_COLS = (
     "ship_qr_state",
     "ship_qr_class_text",
     "ship_qr_text",
+    "ship_qr_error",
     "virtual_ship_state",
     "virtual_shipped_at",
     "return_address_submitted_at",

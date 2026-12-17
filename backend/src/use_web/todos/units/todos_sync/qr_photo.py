@@ -158,7 +158,7 @@ def mark_shipping(
         _update_todo(
             todo_id,
             "[ship_qr_state] = ?, [ship_qr_photo_path] = ?, [ship_qr_class_text] = ?, "
-            "[ship_qr_text] = ?",
+            "[ship_qr_text] = ?, [ship_qr_error] = NULL",
             ("shipping", to_web_path(photo_path), (class_text or None), (qr_text or None)),
         )
         log.info("[qrphoto] 待办 %s 进入发货中", todo_id)
@@ -166,17 +166,17 @@ def mark_shipping(
         log.exception("[qrphoto] 标记发货中失败 todo_id=%s", todo_id)
 
 
-def mark_ship_failed(todo_id: int) -> None:
+def mark_ship_failed(todo_id: int, error: str = "") -> None:
     """任务失败/取消 → 退回「待发货」，照片保留供人工判断当时扫的是哪个码。
 
     幂等：只把 ``shipping`` 复位为 ``failed``，不动已成功清空(NULL)或已是 failed 的行——
-    避免成功件被误标失败。
+    避免成功件被误标失败。``error`` 记进 ``ship_qr_error`` 给用户看失败原因。
     """
     try:
         _update_todo(
             todo_id,
-            "[ship_qr_state] = ?",
-            ("failed",),
+            "[ship_qr_state] = ?, [ship_qr_error] = ?",
+            ("failed", (error or "").strip()[:500] or None),
             extra_where="AND IFNULL([ship_qr_state], '') = 'shipping'",
         )
         log.info("[qrphoto] 待办 %s 发货扫码未完成，已退回待发货（照片保留）", todo_id)

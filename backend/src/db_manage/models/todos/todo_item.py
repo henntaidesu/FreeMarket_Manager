@@ -215,6 +215,13 @@ class TodoItemModel(BaseModel):
                 "not_null": False,
                 "default": None,
             },
+            # ship_qr_error: 最近一次发货扫码任务的失败原因（如煤炉报「该二维码已在别的交易登记」）。
+            # 失败时写入、再次提交时清空，列表与处理弹窗据此告诉用户为什么没发成。
+            "ship_qr_error": {
+                "type": "TEXT",
+                "not_null": False,
+                "default": None,
+            },
             # ── 虚拟发货 ──
             # 「虚拟发货」= 用手头的 専用箱 / 発送用シール / 専用封筒 先把**平台侧的发货流程
             # 整套跑完**（发行配送コード + 発送通知），实物晚些再投进邮筒。平台侧与普通发货

@@ -155,6 +155,7 @@ async def deliver_qr_result_until_scanned(
 
     :returns: ``{done, via, detect_calls, elapsed_sec, pushes, url}``；
         ``via`` 是最终生效的那一层（``barcode_detector`` / ``reencoded_qr`` / ``none``）。
+        煤炉读出后拒收时另带 ``error``（错误框正文），``done=False``。
     """
     from .....use_web.todos.units.todos_sync.qr_photo import encode_qr_data_url
     from .qr_scan import feed_photo_until_scanned, push_remote_camera_frame
@@ -181,6 +182,13 @@ async def deliver_qr_result_until_scanned(
         while loop.time() - started < _INJECT_WAIT_SEC:
             res = await push_remote_camera_frame(int(todo_id))  # frame 为空 → 只读状态
             url = str(res.get("url") or "")
+            if res.get("error"):
+                # 煤炉认出了码但拒收（如已在别的交易登记）：兜底重推同一段文本也一样被拒
+                return {
+                    "done": False, "via": "barcode_detector", "error": res["error"],
+                    "detect_calls": await _detect_calls(int(todo_id)),
+                    "elapsed_sec": round(loop.time() - started, 1), "pushes": 0, "url": url,
+                }
             if res.get("done"):
                 calls = await _detect_calls(int(todo_id))
                 elapsed = round(loop.time() - started, 1)
@@ -218,7 +226,7 @@ async def deliver_qr_result_until_scanned(
         interval_sec=interval_sec,
         progress_job_id=progress_job_id,
     )
-    scan["via"] = "reencoded_qr" if scan.get("done") else "none"
+    scan["via"] = "reencoded_qr" if scan.get("done") or scan.get("error") else "none"
     scan["detect_calls"] = detect_calls
     scan["elapsed_sec"] = round(loop.time() - started, 1)
     return scan
