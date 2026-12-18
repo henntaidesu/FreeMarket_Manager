@@ -7,6 +7,7 @@ from pydantic import BaseModel as PydanticModel
 
 from .....db_manage.database import DatabaseManager
 from .....db_manage.models.system.warehouse import WarehouseModel
+from .....use_mercari.inventory_batches import stock_locations_sql
 from .warehouse_transit import clear_shelf_stock, is_transit_warehouse
 
 
@@ -189,6 +190,10 @@ def rename_warehouse_group(data: RenameWarehouseGroupBody):
     new_key = WarehouseModel.normalize_warehouse_key(data.new_warehouse)
     if old_key == new_key:
         raise HTTPException(status_code=400, detail="新仓库名称与当前相同")
+    # 改成已有仓库名 = 两个仓库合并；在途标记按仓库名生效，合并后普通仓的货架号会变成在途
+    # （删除即清零库存），反过来在途仓的货架号删除时不再清零
+    if _warehouse_exists(new_key) and is_transit_warehouse(old_key) != is_transit_warehouse(new_key):
+        raise HTTPException(status_code=400, detail="在途仓与普通仓不能合并")
     all_rows = WarehouseModel.find_all(order_by="id ASC")
 
     def row_wh_key(w: WarehouseModel) -> str:
@@ -237,16 +242,39 @@ def migrate_inventory_to_shelf(wid: int, data: MigrateInventoryBody):
     dst = WarehouseModel.find_by_id(id=tid)
     if not src or not dst:
         raise HTTPException(status_code=404, detail="货架不存在")
+    # 与前端级联同口径：只有货架号承载库存；迁进已隐藏的货架号等于把货藏起来
+    if _row_node_type(dst) != "shelf_no":
+        raise HTTPException(status_code=400, detail="目标必须是货架号")
+    if int(dst.is_hidden or 0):
+        raise HTTPException(status_code=400, detail="目标货架号已隐藏")
     try:
         with db.get_connection() as conn:
             db.dialect.begin(conn)
             cur = conn.cursor()
+            # 迁移前按仓位统计口径数一下这个货架上有哪些商品（已分批的看批次，未分批的看 inventory 行）
+            cur.execute(
+                f"SELECT COUNT(DISTINCT sl.inventory_id), COALESCE(SUM(sl.quantity), 0) "
+                f"FROM {stock_locations_sql()} sl WHERE sl.warehouse_id = ?",
+                (wid,),
+            )
+            row = cur.fetchone()
+            moved_inventory, moved_quantity = int(row[0] or 0), int(row[1] or 0)
             # 库存归属迁移（库存管理主数据）
             cur.execute(
                 "UPDATE [inventory] SET warehouse_id = ? WHERE warehouse_id = ?",
                 (tid, wid),
             )
-            moved_inventory = cur.rowcount
+            # 已分批商品的数量按批次所在仓位统计，批次不搬过去数量就还留在原货架上
+            cur.execute(
+                "UPDATE [inventory_batches] SET warehouse_id = ? WHERE warehouse_id = ?",
+                (tid, wid),
+            )
+            # 快递入库记录（建议货架 / 改投）、出库明细的货架快照、手动出库记录也指向这个货架
+            for table in ("inbound_receipts", "order_outbound_lines", "inventory_manual_outbounds"):
+                cur.execute(
+                    f"UPDATE [{table}] SET warehouse_id = ? WHERE warehouse_id = ?",
+                    (tid, wid),
+                )
             # 出入库记录迁移：来源仓
             cur.execute(
                 "UPDATE [transactions] SET warehouse_id = ? WHERE warehouse_id = ?",
@@ -272,6 +300,7 @@ def migrate_inventory_to_shelf(wid: int, data: MigrateInventoryBody):
         "message": "迁移完成",
         "moved": moved_inventory,
         "moved_inventory": moved_inventory,
+        "moved_quantity": moved_quantity,
         "moved_transactions_from": moved_tx_from,
         "moved_transactions_to": moved_tx_to,
         "moved_cost_records": moved_cost,
@@ -311,8 +340,14 @@ def delete_warehouse(wid: int):
         res = clear_shelf_stock(wid, label)
         wh.delete()
         return {"message": "删除成功（在途库存已清零）", **res}
+    # 普通仓：有货不能删，须先「一键迁移物品」（迁移会把流水、费用记录一起搬走，迁完再删不受影响）。
+    # 不拦的话货会变成未分配，从所有货架上消失
+    if int(WarehouseModel.get_stats(wid).get('total_quantity') or 0) != 0:
+        raise HTTPException(status_code=400, detail="该货架仍有库存，请先一键迁移物品")
     # 仅删除货架本身；业务数据不删除
-    # 库存中的关联置空，避免仍指向已删除货架
+    # 库存中的关联置空，避免仍指向已删除货架。批次也要置空：否则数量仍记在已删除的货架上，
+    # 而且下次对账 _sync_head_warehouse 会把 inventory.warehouse_id 从队首批次拉回这个 id
     db.execute_update("UPDATE [inventory] SET warehouse_id = NULL WHERE warehouse_id = ?", (wid,))
+    db.execute_update("UPDATE [inventory_batches] SET warehouse_id = NULL WHERE warehouse_id = ?", (wid,))
     wh.delete()
     return {"message": "删除成功（已保留库存/出入库/成本记录）"}

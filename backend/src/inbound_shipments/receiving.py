@@ -27,7 +27,8 @@ def _shelf(db: DatabaseManager, wid: Optional[int]) -> Optional[Dict[str, Any]]:
         return None
     rows = db.execute_query(
         f"SELECT w.[id], w.[node_type], w.[name], {WarehouseModel.sql_display_label('w')}, "
-        "COALESCE(NULLIF(TRIM(w.[warehouse]), ''), '默认仓库') FROM [warehouses] w WHERE w.[id] = ? LIMIT 1",
+        "COALESCE(NULLIF(TRIM(w.[warehouse]), ''), '默认仓库'), COALESCE(w.[is_hidden], 0) "
+        "FROM [warehouses] w WHERE w.[id] = ? LIMIT 1",
         (int(wid),),
     )
     if not rows:
@@ -39,7 +40,17 @@ def _shelf(db: DatabaseManager, wid: Optional[int]) -> Optional[Dict[str, Any]]:
         return None
     if not node_type and not (r[2] or "").strip():
         return None
-    return {"id": int(r[0]), "label": r[3], "warehouse": r[4]}
+    return {"id": int(r[0]), "label": r[3], "warehouse": r[4], "hidden": bool(int(r[5] or 0))}
+
+
+def _target_shelf(db: DatabaseManager, wid: Optional[int]) -> Dict[str, Any]:
+    """入库 / 改投的目标货架号：不存在或已隐藏都拒绝（隐藏的货架号在仓库页默认看不到）。"""
+    shelf = _shelf(db, wid)
+    if not shelf:
+        raise ShipmentError("货架号不存在")
+    if shelf["hidden"]:
+        raise ShipmentError("该库存位置已取消")
+    return shelf
 
 
 def suggested_shelf(db: DatabaseManager, inv_id: int) -> Optional[Dict[str, Any]]:
@@ -54,7 +65,7 @@ def suggested_shelf(db: DatabaseManager, inv_id: int) -> Optional[Dict[str, Any]
         cand.append(cur[0][0])
     for wid in cand:
         shelf = _shelf(db, wid)
-        if shelf:
+        if shelf and not shelf["hidden"]:
             return shelf
     return None
 
@@ -105,9 +116,7 @@ def receive(sid: int, inv_id: int, warehouse_id: int, qty: int, user_id: Optiona
     qty = int(qty or 0)
     if qty <= 0:
         raise ShipmentError("入库数量必须大于 0")
-    shelf = _shelf(db, warehouse_id)
-    if not shelf:
-        raise ShipmentError("货架号不存在")
+    shelf = _target_shelf(db, warehouse_id)
     line = next((ln for ln in line_rows(db, sid) if ln["inventory_id"] == int(inv_id)), None)
     if not line:
         raise ShipmentError("这个快递单里没有该商品")
@@ -161,9 +170,7 @@ def relocate(receipt_id: int, warehouse_id: int) -> Dict[str, Any]:
         raise ShipmentError("入库记录不存在")
     sid, inv_id, old_wid, old_bid, qty = (int(rows[0][0]), int(rows[0][1]), rows[0][2], rows[0][3],
                                           int(rows[0][4] or 0))
-    shelf = _shelf(db, warehouse_id)
-    if not shelf:
-        raise ShipmentError("货架号不存在")
+    shelf = _target_shelf(db, warehouse_id)
     if old_wid is not None and int(old_wid) == shelf["id"]:
         return {"receipt_id": int(receipt_id), "quantity": qty, "shelf": shelf, "moved": False}
     label = shipment_label(get_shipment_row(db, sid))

@@ -2,6 +2,7 @@
 """库存管理共享辅助函数（被多个端点文件复用）。"""
 import json
 from typing import List, Optional
+from fastapi import HTTPException
 from ....db_manage.database import DatabaseManager
 
 db = DatabaseManager()
@@ -275,8 +276,15 @@ def _inventory_exists(pid: int) -> bool:
     ))
 
 
-def _warehouse_exists(wid: int) -> bool:
-    return bool(db.execute_query("SELECT 1 FROM [warehouses] WHERE id = ? LIMIT 1", (wid,)))
+def _check_shelf_usable(wid: Optional[int]) -> None:
+    """货要放上去的货架：须存在且未隐藏。隐藏的货架号在仓库页默认看不到，货放上去就找不着了。"""
+    if wid is None:
+        return
+    rows = db.execute_query("SELECT COALESCE(is_hidden, 0) FROM [warehouses] WHERE id = ? LIMIT 1", (wid,))
+    if not rows:
+        raise HTTPException(status_code=400, detail="所属货架不存在")
+    if int(rows[0][0] or 0):
+        raise HTTPException(status_code=400, detail="该库存位置已取消")
 
 
 def _user_exists(uid: int) -> bool:

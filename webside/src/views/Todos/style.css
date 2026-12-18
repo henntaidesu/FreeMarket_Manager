@@ -185,6 +185,7 @@
   position: absolute;
   left: 6px;
   bottom: 6px;
+  box-sizing: border-box;
   max-width: calc(100% - 12px);
   padding: 2px 8px;
   border-radius: 4px;
@@ -202,6 +203,10 @@
 }
 .todo-card-transit.has-bundle {
   bottom: 32px;
+}
+/* 显示的是货架名，长度不定：右下角有备注时收进备注让出的 88px 内，免得两块叠在一起 */
+.todo-card-transit.has-note {
+  max-width: 82px;
 }
 
 /* 备注自动保存的状态字：顶替了原来的保存按钮，只在保存中/刚存完时出现 */

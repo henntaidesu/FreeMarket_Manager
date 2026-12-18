@@ -477,12 +477,14 @@ def list_todos(
     for it in items:
         if not it.get("item_name") and str(it.get("platform") or "").strip() == "yahoo":
             it["item_name"] = _yahoo_item_name(it)
-    # 图片左下角「在途」角标：货在在途仓上。要按它排序，所以整表都算（待办行数很小）
+    # 图片左下角在途角标（显示在途货架名）：货在在途仓上。要按它排序，所以整表都算（待办行数很小）
     from ....use_mercari.line_shelves import orders_in_transit
 
     transit = orders_in_transit(db, [it.get("item_id") for it in items])
     for it in items:
-        it["in_transit"] = 1 if str(it.get("item_id") or "").strip() in transit else 0
+        key = str(it.get("item_id") or "").strip()
+        it["in_transit"] = 1 if key in transit else 0
+        it["transit_shelf"] = transit.get(key) or ""
     # 稳定排序：非在途的货在前（能立刻发）；同组内按发货期限，推算不出期限的保持 id 升序垫底
     items.sort(key=lambda it: (it["in_transit"], _ship_deadline_sort_key(it)))
     # 降价请求 24 小时就过期，排在最前

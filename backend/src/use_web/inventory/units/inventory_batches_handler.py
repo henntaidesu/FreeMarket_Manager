@@ -7,7 +7,7 @@ from ....db_manage import archive_view
 from ....db_manage.database import DatabaseManager
 from ....use_mercari import inventory_batches as ib
 from ....use_mercari.inventory_counters import recompute_listable_quantity
-from .inventory_helpers import _inventory_exists, _query_inventory_with_joins, _warehouse_exists
+from .inventory_helpers import _check_shelf_usable, _inventory_exists, _query_inventory_with_joins
 from .inventory_models import (
     InventoryBatchCreate, InventoryBatchMerge, InventoryBatchStockOut, InventoryBatchUpdate,
 )
@@ -30,8 +30,7 @@ def _check_batch(pid: int, bid: int) -> None:
 
 
 def _check_warehouse(wid) -> None:
-    if wid is not None and not _warehouse_exists(wid):
-        raise HTTPException(status_code=400, detail="所属货架不存在")
+    _check_shelf_usable(wid)
 
 
 def _result(pid: int) -> dict:
@@ -75,6 +74,8 @@ def update_inventory_batch(pid: int, bid: int, data: InventoryBatchUpdate):
 
 def merge_inventory_batches(pid: int, data: InventoryBatchMerge):
     _check_item(pid)
+    if "warehouse_id" in data.model_fields_set:
+        _check_warehouse(data.warehouse_id)
     try:
         kw = {"warehouse_id": data.warehouse_id} if "warehouse_id" in data.model_fields_set else {}
         ib.merge_batches(pid, data.batch_ids, **kw)

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from ....db_manage.database import DatabaseManager
 
 from ....use_mercari.inventory_counters import _listable_sql_expr
-from .inventory_helpers import _inventory_exists
+from .inventory_helpers import _check_shelf_usable, _inventory_exists
 from .inventory_models import StockInRequest
 
 db = DatabaseManager()
@@ -18,6 +18,9 @@ def stock_in_inventory(pid: int, data: StockInRequest):
         raise HTTPException(status_code=404, detail="商品不存在")
     if data.quantity <= 0:
         raise HTTPException(status_code=400, detail="入库数量必须大于0")
+    # 页面上的货架列表可能是删除 / 隐藏前拉的：不校验的话新批次会记在一个已不存在或看不到的货架上
+    if data.warehouse_id:
+        _check_shelf_usable(data.warehouse_id)
     try:
         with db.get_connection() as conn:
             db.dialect.begin(conn)

@@ -163,8 +163,9 @@ def transit_warehouse_ids(db: DatabaseManager, wids: Iterable[Optional[int]]) ->
     return {int(r[0]) for r in rows if norm(r[1]) in transit}
 
 
-def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Set[str]:
-    """待办页图片上的「在途」角标：哪些订单有货此刻在在途仓上。
+def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Dict[str, str]:
+    """待办页图片上的在途角标：哪些订单有货此刻在在途仓上 → {订单号: 在途货架名}。
+    货架名取 ``shelf_name``，没填则用货架号；一单落在多个在途货架时用「/」连起来。
 
     与处理弹窗显示的货架同口径：明细走 ``effective_line_warehouses``；组合商品本身不占货架，
     看各来源商品的当前仓位（弹窗里组合明细也是这样显示的）。
@@ -173,7 +174,7 @@ def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Set[str]
 
     nos = sorted({str(n).strip() for n in order_nos if n and str(n).strip()})
     if not nos:
-        return set()
+        return {}
     rows = db.execute_query(
         f"""
         SELECT l.[id], l.[order_no], l.[inventory_id], COALESCE(p.[is_combined], 0)
@@ -203,7 +204,22 @@ def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Set[str]
         for order_no, comps in comps_by_order.items():
             wids_by_order[order_no].extend(comp_wh.get(c) for c in comps)
     transit = transit_warehouse_ids(db, [w for ws in wids_by_order.values() for w in ws])
-    return {o for o, ws in wids_by_order.items() if any(w is not None and int(w) in transit for w in ws)}
+    if not transit:
+        return {}
+    labels = warehouse_labels(db, transit)
+    out: Dict[str, str] = {}
+    for order_no, ws in wids_by_order.items():
+        names: List[str] = []
+        for w in ws:
+            if w is None or int(w) not in transit:
+                continue
+            _wh, shelf_name, shelf_code = labels.get(int(w), (None, None, None))
+            name = shelf_name or shelf_code or ""
+            if name not in names:
+                names.append(name)
+        if names:
+            out[order_no] = "/".join(n for n in names if n)
+    return out
 
 
 _LINE_REF_RE = re.compile(r"line#(\d+)\s*$")

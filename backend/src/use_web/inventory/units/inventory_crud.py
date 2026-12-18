@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """库存创建/更新/删除端点。"""
+from typing import Optional
+
 from fastapi import HTTPException, Depends
 
 from ....auth import require_auth
@@ -8,8 +10,8 @@ from ....db_manage.database import DatabaseManager
 
 from .inventory_helpers import (
     _query_inventory_with_joins,
+    _check_shelf_usable,
     _inventory_exists,
-    _warehouse_exists,
     _user_exists,
     _legacy_paths_from_db_columns,
     images_json_from_paths,
@@ -31,8 +33,7 @@ db = DatabaseManager()
 def create_inventory(data: InventoryCreate, _claims: dict = Depends(require_auth)):
     if not (data.barcode or "").strip():
         raise HTTPException(status_code=400, detail="条形码必填")
-    if data.warehouse_id is not None and not _warehouse_exists(data.warehouse_id):
-        raise HTTPException(status_code=400, detail="所属货架不存在")
+    _check_shelf_usable(data.warehouse_id)
     if data.owner_user_id is not None and not _user_exists(data.owner_user_id):
         raise HTTPException(status_code=400, detail="商品归属用户不存在")
     from ....inventory_barcode.variant import normalize_grade, normalize_variant, sync_barcode_mode, sync_base_mgmt_id
@@ -116,6 +117,33 @@ def create_inventory(data: InventoryCreate, _claims: dict = Depends(require_auth
     return inventory_items[0] if inventory_items else {"id": new_id}
 
 
+def _follow_shelf_change(pid: int, warehouse_id: Optional[int]) -> None:
+    """整件换货架后，还挂在旧货架上的两处引用跟着改：
+    · 已预扣、还没出库的明细：货还在架上、跟着搬走了，货架快照不改的话待办会去旧货架拣货
+      （未扣的明细按批次实时排队，本来就跟着走；已出库的是历史，不动）；
+    · 快递入库记录：「建议货架」优先取最近一条入库记录，不改会一直建议旧货架。
+      该列 NOT NULL，挪到「未分配」时不改。"""
+    from ....db_manage.models.orders.order_outbound_line import TERMINAL_ORDER_STATUSES
+    from ....use_mercari.inventory_batches import ONSHORE_COND
+
+    term_ph = ",".join("?" * len(TERMINAL_ORDER_STATUSES))
+    db.execute_update(
+        f"""
+        UPDATE [order_outbound_lines] SET [warehouse_id] = ?
+        WHERE [inventory_id] = ? AND COALESCE([inventory_archived], 0) = 0
+          AND COALESCE([stock_deducted], 0) = 1 AND COALESCE([is_stocked_out], 0) = 0
+          AND [order_no] IN (SELECT [order_no] FROM [orders] WHERE [status] NOT IN ({term_ph}))
+        """,
+        (warehouse_id, int(pid), *TERMINAL_ORDER_STATUSES),
+    )
+    if warehouse_id is not None:
+        db.execute_update(
+            f"UPDATE [inbound_receipts] SET [warehouse_id] = ? WHERE [inventory_id] = ? "
+            f"AND [batch_id] IN (SELECT [id] FROM [inventory_batches] WHERE [inventory_id] = ? AND {ONSHORE_COND})",
+            (warehouse_id, int(pid), int(pid)),
+        )
+
+
 def update_inventory(pid: int, data: InventoryUpdate, _claims: dict = Depends(require_auth)):
     if not _inventory_exists(pid):
         raise HTTPException(status_code=404, detail="商品不存在")
@@ -186,9 +214,9 @@ def update_inventory(pid: int, data: InventoryUpdate, _claims: dict = Depends(re
         _delete_paths_removed(old_paths, new_paths)
         update_data['images_json'] = images_json_from_paths(new_paths)
     final_warehouse_id = update_data['warehouse_id'] if 'warehouse_id' in update_data else old_warehouse_id
-    if 'warehouse_id' in update_data:
-        if final_warehouse_id is not None and not _warehouse_exists(final_warehouse_id):
-            raise HTTPException(status_code=400, detail="所属货架不存在")
+    # 表单实时保存每次都带着 warehouse_id：只在真的换货架时校验，原地保存不受影响
+    if 'warehouse_id' in update_data and final_warehouse_id != old_warehouse_id:
+        _check_shelf_usable(final_warehouse_id)
     if 'owner_user_id' in update_data:
         new_owner_user_id = update_data['owner_user_id']
         if new_owner_user_id is not None and not _user_exists(new_owner_user_id):
@@ -219,6 +247,8 @@ def update_inventory(pid: int, data: InventoryUpdate, _claims: dict = Depends(re
         update_data.pop("quantity")
     if batched and "warehouse_id" in update_data and update_data["warehouse_id"] != old_warehouse_id:
         move_all_batches(pid, update_data["warehouse_id"])
+    if not old_is_combined and "warehouse_id" in update_data and update_data["warehouse_id"] != old_warehouse_id:
+        _follow_shelf_change(pid, update_data["warehouse_id"])
     # 组合商品上调套数前校验来源子商品是否够预留（排除本组合自身既有预留），避免幽灵预留
     if old_is_combined and "quantity" in update_data:
         from .inventory_combined import _validate_combined_quantity_for_update

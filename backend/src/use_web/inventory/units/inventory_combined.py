@@ -10,7 +10,7 @@ from ....db_manage.database import DatabaseManager
 
 from .inventory_helpers import (
     _query_inventory_with_joins,
-    _warehouse_exists,
+    _check_shelf_usable,
     _user_exists,
     images_json_from_paths,
 )
@@ -173,8 +173,7 @@ def create_combined_inventory(data: CombinedInventoryCreate, _claims: dict = Dep
     combo_quantity = int(data.quantity or 0)
     if combo_quantity <= 0:
         raise HTTPException(status_code=400, detail="组合商品库存数量必须大于0")
-    if data.warehouse_id is not None and not _warehouse_exists(data.warehouse_id):
-        raise HTTPException(status_code=400, detail="所属货架不存在")
+    _check_shelf_usable(data.warehouse_id)
     if data.owner_user_id is not None and not _user_exists(data.owner_user_id):
         raise HTTPException(status_code=400, detail="商品归属用户不存在")
 
