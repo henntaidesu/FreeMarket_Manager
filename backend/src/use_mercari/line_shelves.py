@@ -165,7 +165,7 @@ def transit_warehouse_ids(db: DatabaseManager, wids: Iterable[Optional[int]]) ->
 
 def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Dict[str, str]:
     """待办页图片上的在途角标：哪些订单有货此刻在在途仓上 → {订单号: 在途货架名}。
-    货架名取 ``shelf_name``，没填则用货架号；一单落在多个在途货架时用「/」连起来。
+    取货架号（``name``），没填则用货架名；一单落在多个在途货架号时用「/」连起来。
 
     与处理弹窗显示的货架同口径：明细走 ``effective_line_warehouses``；组合商品本身不占货架，
     看各来源商品的当前仓位（弹窗里组合明细也是这样显示的）。
@@ -214,7 +214,7 @@ def orders_in_transit(db: DatabaseManager, order_nos: Iterable[str]) -> Dict[str
             if w is None or int(w) not in transit:
                 continue
             _wh, shelf_name, shelf_code = labels.get(int(w), (None, None, None))
-            name = shelf_name or shelf_code or ""
+            name = shelf_code or shelf_name or ""
             if name not in names:
                 names.append(name)
         if names:
