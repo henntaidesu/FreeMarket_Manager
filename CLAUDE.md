@@ -1066,6 +1066,10 @@ soft-delete, inventory counters and order upsert semantics stay identical across
     `ship_form.carrier_options[vendor]`), and `/yahoo/ship` gets `carrier` **only when it differs**
     from the trade's — the unchanged path never touches the link. Size names don't overlap between
     carriers, so the existing "row shows the picked size" check doubles as the carrier check.
+    **The change is never saved on its own** — closing the size sheet or leaving the page reverts it, so
+    carrier → size → OK → 発送場所 → 配送コードを表示する must run in one page visit (`ship_yahoo_item`);
+    even the read-only options fetch has to pick a size and press OK before opening 発送場所
+    (`detail._commit_carrier_change`), or that sheet can't be opened / shows the old carrier's list.
     ⚠ The layer opened by 「配送会社の変更」 is **unverified live**: picking tries radio name/value =
     vendor enum, then label text, then the deepest text match; every failure raises with the sheet text.
   - **ヤマト's names come from the APK** (`core_entity/ShipMethod` / `ShipPlace`): sizes ネコポス /
@@ -1809,7 +1813,10 @@ Each run writes a `system_logs` row (category `database`).
   two items **of the same account** in the 一键修改发货时效 batch; different accounts run in parallel
   and are not paced against each other. See 一键修改发货时效 above.
 - `WEB_DRIVE_QUEUE_IDLE_CLOSE_SEC` / `WEB_DRIVE_PROFILE_RELEASE_DELAY_SEC` / `WEB_DRIVE_PROFILES_DIR` / `WEB_DRIVE_LAUNCH_RETRY_DELAYS_SEC` / `MERCARI_BROWSER_TASK_TIMEOUT_SEC`: Playwright session lifetime, profile storage and retry tuning.
-- `WEB_DRIVE_FORCE_HEADED_DEBUG`: Force **every** automation browser headed. Overrides the `WEB_DRIVE_FORCE_HEADED_DEBUG` constant at the top of `main.py`.
+- `WEB_DRIVE_FORCE_HEADED_DEBUG`: Force **every** automation browser headed. Fallback only — the
+  switch lives in the `[config]` table (`web_drive_force_headed_debug`, System 配置 → 自动化浏览器,
+  feature `system/config:service`) and wins when set; with neither, the default is **on** (headed).
+  Toggling takes effect for the next browser launch, no restart (already-open sessions keep their mode).
 - `SSL_MITM_LISTEN_PORT` / `SSL_MITM_AUTO_TRUST_WINDOWS` / `MERCARI_SSL_MITM_DIR`: mitmproxy port, cert trust and working directory.
 - `MERCARI_WEBSIDE_DIST` / `MERCARI_NO_STATIC`: Override or disable SPA static hosting.
 

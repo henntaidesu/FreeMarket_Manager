@@ -105,6 +105,10 @@ const radioName = (r) => {
 
 _SHEET_OPEN_JS = "() => {" + _PRELUDE + "return !!openSheet();}"
 
+_SHEET_TEXT_JS = (
+    "() => {" + _PRELUDE + "const s = openSheet(); return s ? (s.innerText || '').trim().slice(0, 400) : '';}"
+)
+
 #: 弹层内的候选条目（按首行文案去重）。条目可能是 li / p / label / h3，一律扫一遍。
 _SHEET_ITEMS_JS = (
     "() => {"
@@ -351,6 +355,31 @@ async def sheet_ok(page: Any) -> bool:
     return bool(await page.evaluate(_SHEET_OK_JS))
 
 
+async def sheet_text(page: Any) -> str:
+    """当前打开那一层的正文（出错时回报用）；没有打开的弹层返回空串。"""
+    try:
+        return await page.evaluate(_SHEET_TEXT_JS) or ""
+    except Exception:
+        return ""
+
+
+async def confirm_sheet(page: Any, *, timeout_ms: int = 5000) -> bool:
+    """按弹层的「OK」确认选择，等它自己收起。OK 不可点返回 False。
+
+    先等 OK 生效再考虑点 ×：× 是「放弃这次选择」，抢在 OK 生效前点下去，
+    刚换的配送会社 / 尺寸可能一起退回去。
+    """
+    if not await sheet_ok(page):
+        return False
+    waited = 0
+    while waited < timeout_ms and await sheet_is_open(page):
+        await page.wait_for_timeout(300)
+        waited += 300
+    await page.wait_for_timeout(600)
+    await close_sheet(page)
+    return True
+
+
 async def close_sheet(page: Any, *, timeout_ms: int = 4000) -> bool:
     """关掉当前弹层（用于只读侦察完选项后收尾，避免挡住后续元素）。"""
     if not await sheet_is_open(page):
@@ -376,9 +405,10 @@ async def open_row_sheet(page: Any, label: str, *, element_timeout_ms: int) -> N
     """
     if await sheet_is_open(page):
         if not await close_sheet(page):
+            left = " / ".join((await sheet_text(page)).split("\n"))[:300]
             raise RuntimeError(
                 f"打开「{label}」前，上一个选择弹层没能关闭；继续操作会选到错误的弹层，已中止。"
-                "请重新打开该交易页后重试。"
+                f"请重新打开该交易页后重试。（未关闭的弹层：{left or '读不出内容'}）"
             )
     if not await page.evaluate(_OPEN_ROW_JS, label):
         raise RuntimeError(f"交易页未找到「{label}」这一行")

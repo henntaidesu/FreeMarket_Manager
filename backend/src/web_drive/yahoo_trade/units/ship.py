@@ -26,12 +26,12 @@ from ._page import (
     SHIP_SUBMIT_READY_TEXT,
     click_button,
     close_sheet,
+    confirm_sheet,
     conflicts_with,
     open_row_sheet,
     sheet_checked,
     sheet_click,
     sheet_items,
-    sheet_ok,
     sheet_option_details,
     sheet_options,
     submit_button_state,
@@ -148,11 +148,9 @@ async def _select_row(
         raise RuntimeError(
             f"「{row}」弹层里实际选中的是 {'、'.join(checked) or '（无）'}，不是「{target}」，已中止未提交"
         )
-    if not await sheet_ok(page):
+    if not await confirm_sheet(page):
         await close_sheet(page)
         raise RuntimeError(f"「{row}」弹层的 OK 按钮不可点（选项可能未真正选中）")
-    await page.wait_for_timeout(1200)
-    await close_sheet(page)
     return target, options
 
 

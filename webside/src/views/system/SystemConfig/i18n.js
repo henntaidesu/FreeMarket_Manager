@@ -45,6 +45,8 @@ export default {
       proxyBasePathWarning: '子路径挂载会让代理与本系统同源：市集页面上的脚本能读到浏览器里的登录令牌，请把 JWT_EXPIRE_HOURS 设为正数以限制泄露后的可用窗口。该路径须与 nginx 的 location 前缀完全一致；保存后代理会停止，下次 Cookie 访问时按新配置重启。',
       proxyWarning: '该域名是一条通往煤炉/雅虎登录态的隧道，必须只经 HTTPS 发布。代理不按来源地址设限，把关的是「Cookie 访问」下发的会话票据（最长 1 小时、不续期、到期需重新访问）；仍建议再叠加一层 Cloudflare Access 或 Basic Auth。',
       proxyBaseInvalid: '只填协议和域名（可带端口），例如 https://mp.example.com',
+      browserSection: '自动化浏览器',
+      forceHeaded: '强制有头（调试）',
     },
     webAccess: {
       section: '网页访问方式',
@@ -404,7 +406,7 @@ export default {
         printer: '打印设置',
         web_access: '网页访问方式',
         proxy: 'Cookie 访问域名',
-        service: '重启服务 / MITM'
+        service: '重启服务 / MITM / 浏览器调试'
       }
     },
     system: {
@@ -526,6 +528,8 @@ export default {
       proxyBasePathWarning: 'サブパス公開ではプロキシが本システムと同一オリジンになります。マーケットのページ上のスクリプトがブラウザ内のログイントークンを読み取れるため、JWT_EXPIRE_HOURS を正の数に設定して漏洩時の有効期間を制限してください。このパスは nginx の location 接頭辞と完全に一致する必要があります。保存するとプロキシは停止し、次回の Cookie アクセス時に新しい設定で再起動します。',
       proxyWarning: 'このドメインはメルカリ／ヤフーのログイン状態へ通じるトンネルです。必ず HTTPS で公開してください。プロキシは送信元アドレスで制限しないため、防御は「Cookie アクセス」が発行するセッションチケット（最長 1 時間・延長なし・失効後は再アクセス）です。加えて Cloudflare Access または Basic 認証の併用を推奨します。',
       proxyBaseInvalid: 'スキームとドメインのみを入力してください（ポート可）。例: https://mp.example.com',
+      browserSection: '自動化ブラウザ',
+      forceHeaded: 'ヘッドあり強制（デバッグ）',
     },
     webAccess: {
       section: 'Web アクセス方式',
@@ -883,7 +887,7 @@ export default {
         printer: '印刷設定',
         web_access: 'Web アクセス方式',
         proxy: 'Cookie アクセスドメイン',
-        service: '再起動 / MITM'
+        service: '再起動 / MITM / ブラウザデバッグ'
       }
     },
     system: {
@@ -1005,6 +1009,8 @@ export default {
       proxyBasePathWarning: 'A subpath mount puts the proxy on the same origin as this system: scripts on marketplace pages can read the login token held in the browser, so set JWT_EXPIRE_HOURS to a positive number to bound the damage. The path must match the nginx location prefix exactly. Saving stops the proxy; it restarts with the new setting on the next Cookie Access.',
       proxyWarning: 'This domain is a tunnel into a live Mercari/Yahoo session, so publish it over HTTPS only. The proxy does not filter by source address; what gates access is the session ticket issued by "Cookie Access" (max 1 hour, never renewed, use Cookie Access again once it expires). Layering Cloudflare Access or Basic Auth on top is still recommended.',
       proxyBaseInvalid: 'Enter only the scheme and domain (port allowed), e.g. https://mp.example.com',
+      browserSection: 'Automation browser',
+      forceHeaded: 'Force headed (debug)',
     },
     webAccess: {
       section: 'Web access',
@@ -1362,7 +1368,7 @@ export default {
         printer: 'Printing',
         web_access: 'Web access mode',
         proxy: 'Cookie Access domain',
-        service: 'Restart / MITM'
+        service: 'Restart / MITM / Browser debug'
       }
     },
     system: {

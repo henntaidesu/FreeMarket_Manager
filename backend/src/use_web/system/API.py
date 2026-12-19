@@ -58,6 +58,9 @@ from .units.app_config_handler import (
     ProxyPublicBaseOut,
     get_proxy_public_base,
     put_proxy_public_base,
+    BrowserDebugSettings,
+    get_browser_debug,
+    put_browser_debug,
 )
 from .units.portal_sso_handler import (
     PortalSsoConfigOut,
@@ -276,6 +279,9 @@ router.add_api_route("/ssl-mitm/start", post_start, methods=["POST"], dependenci
 router.add_api_route("/ssl-mitm/stop", post_stop, methods=["POST"], dependencies=_cfg("service"))
 router.add_api_route("/ssl-mitm/ca-cert", download_ca_cert, methods=["GET"])
 router.add_api_route("/ssl-mitm/last-capture", get_last_capture, methods=["GET"], dependencies=_cfg("service"))
+# 强制有头调试（自动化浏览器一律有头；存 [config] 表，改后新启动的浏览器立即生效）
+router.add_api_route("/browser-debug", get_browser_debug, methods=["GET"], response_model=BrowserDebugSettings)
+router.add_api_route("/browser-debug", put_browser_debug, methods=["PUT"], response_model=BrowserDebugSettings, dependencies=_cfg("service"))
 
 # ===== 二级页面（嵌套到 /system 下） =====
 # 每组的页面权限列的是「哪些页面会调用它」，不只是它自己那一页（见 src/page_access.py）。

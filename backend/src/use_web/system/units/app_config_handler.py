@@ -192,6 +192,24 @@ def put_owner_filter_default_self(body: OwnerFilterDefaultSelf):
     return body
 
 
+class BrowserDebugSettings(BaseModel):
+    """强制有头调试：开启后所有自动化浏览器一律有头启动（存 [config] 表，修改实时生效）。"""
+
+    force_headed: bool
+
+
+def get_browser_debug():
+    from ....web_drive.core.manager import force_headed_debug_enabled
+
+    return BrowserDebugSettings(force_headed=force_headed_debug_enabled())
+
+
+def put_browser_debug(body: BrowserDebugSettings):
+    from ....web_drive.core.manager import save_force_headed_debug
+
+    return BrowserDebugSettings(force_headed=save_force_headed_debug(body.force_headed))
+
+
 class ProxyPublicBaseOut(BaseModel):
     """Cookie 注入引导地址的对外基址 + 挂载子路径。
 

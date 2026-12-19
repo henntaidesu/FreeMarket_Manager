@@ -18,19 +18,11 @@ from fastapi import FastAPI
 from .db_manage.db_manager import init_database
 from .readiness import mark_ready
 
-def _resolve_force_headed_debug(default: bool) -> bool:
-    """强制有头调试开关：环境变量 WEB_DRIVE_FORCE_HEADED_DEBUG 优先，否则用 main 传入的默认值。"""
-    env = os.environ.get("WEB_DRIVE_FORCE_HEADED_DEBUG")
-    if env is not None:
-        return env.strip().lower() in ("1", "true", "yes", "on")
-    return default
-
-
 def _env_enabled(name: str, default: str = "1") -> bool:
     return os.environ.get(name, default).strip().lower() not in ("0", "false", "no", "off")
 
 
-async def _on_startup(force_headed_debug: bool = False) -> None:
+async def _on_startup() -> None:
     # 保证业务代码里 logging.info 能出现在 Uvicorn 同一控制台（默认根 logger 常为 WARNING）
     _fmt = "%(levelname)s | %(name)s | %(message)s"
     try:
@@ -81,12 +73,10 @@ async def _on_startup(force_headed_debug: bool = False) -> None:
         except Exception as exc:
             logging.getLogger(__name__).warning("OCR 模型下载线程未启动: %s", exc)
 
-    # ③ 应用「强制有头调试」全局开关（在任何浏览器启动前设定）
-    from .web_drive.core.manager import set_force_headed_debug
+    # ③ 从 [config] 表读入「强制有头调试」全局开关（在任何浏览器启动前设定；系统配置页可实时修改）
+    from .web_drive.core.manager import load_force_headed_debug
 
-    _force_headed = _resolve_force_headed_debug(force_headed_debug)
-    set_force_headed_debug(_force_headed)
-    if _force_headed:
+    if load_force_headed_debug():
         logging.getLogger(__name__).warning(
             "[web_drive] 强制有头调试已开启：所有自动化浏览器将以有头方式启动"
         )
@@ -184,15 +174,7 @@ async def _on_shutdown() -> None:
     stop_proxy()
 
 
-def register_lifecycle(app: FastAPI, *, force_headed_debug: bool = False) -> None:
-    """将启动/关闭事件处理器挂载到 app。
-
-    force_headed_debug：强制有头调试开关的默认值（由 main.py 持有，便于调试时翻动）；
-    环境变量 WEB_DRIVE_FORCE_HEADED_DEBUG 可在运行时覆盖它。
-    """
-
-    async def _startup() -> None:
-        await _on_startup(force_headed_debug)
-
-    app.add_event_handler("startup", _startup)
+def register_lifecycle(app: FastAPI) -> None:
+    """将启动/关闭事件处理器挂载到 app。"""
+    app.add_event_handler("startup", _on_startup)
     app.add_event_handler("shutdown", _on_shutdown)

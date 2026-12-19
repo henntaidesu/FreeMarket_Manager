@@ -1090,6 +1090,27 @@
             </div>
           </div>
         </section>
+
+        <!-- 强制有头调试：所有自动化浏览器一律有头启动（存 [config] 表，拨动即生效） -->
+        <section v-show="sectionShown('browser')" id="sc-browser" class="sc-panel">
+          <div class="sc-panel-head">
+            <span class="sc-ic"><el-icon :size="16"><Monitor /></el-icon></span>
+            <div class="sc-head-text">
+              <div class="sc-panel-title">{{ t('systemConfig.browserSection') }}</div>
+            </div>
+          </div>
+          <div class="sc-panel-body" v-loading="browserDebugLoading">
+            <div class="sc-field">
+              <div class="sc-label">{{ t('systemConfig.forceHeaded') }}</div>
+              <el-switch
+                v-model="forceHeaded"
+                :loading="browserDebugSaving"
+                :disabled="browserDebugLoading"
+                :before-change="onToggleForceHeaded"
+              />
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -1227,7 +1248,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { Plus, User, UserFilled, Key, Lock, MagicStick, Sell, Coin, Tickets, Printer, Compass, Timer, Link, Picture, Connection, Search, CopyDocument, Share } from '@element-plus/icons-vue'
+import { Plus, User, UserFilled, Key, Lock, MagicStick, Sell, Coin, Tickets, Printer, Compass, Timer, Link, Picture, Connection, Search, CopyDocument, Share, Monitor } from '@element-plus/icons-vue'
 import { ElMessage } from '@/utils/notify'
 import { setLocale, SUPPORTED_LOCALES } from '@/i18n'
 import { authApi, roleApi, configApi, proxyUserApi, shopAccountApi, ssoApi } from '@/api/index.js'
@@ -1285,6 +1306,7 @@ const SECTIONS = [
   { id: 'printer', cat: 'device', icon: 'Printer', labelKey: 'qrPrint.connSection', feature: 'printer' },
   { id: 'web-access', cat: 'device', icon: 'Connection', labelKey: 'webAccess.section', feature: 'web_access' },
   { id: 'proxy', cat: 'device', icon: 'Link', labelKey: 'systemConfig.proxySection', feature: 'proxy' },
+  { id: 'browser', cat: 'device', icon: 'Monitor', labelKey: 'systemConfig.browserSection', feature: 'service' },
 ]
 const SECTION_CAT = Object.fromEntries(SECTIONS.map((s) => [s.id, s.cat]))
 
@@ -1846,6 +1868,38 @@ async function saveProxyBase() {
     /* 错误由 axios 拦截器提示（含后端的格式校验 400） */
   } finally {
     proxySaving.value = false
+  }
+}
+
+// ===== 强制有头调试 =====
+const browserDebugLoading = ref(false)
+const browserDebugSaving = ref(false)
+const forceHeaded = ref(false)
+
+async function loadBrowserDebug() {
+  browserDebugLoading.value = true
+  try {
+    const res = await configApi.getBrowserDebug()
+    forceHeaded.value = !!res?.force_headed
+  } catch {
+    ElMessage.error(t('systemConfig.loadFailed'))
+  } finally {
+    browserDebugLoading.value = false
+  }
+}
+
+/** before-change：此刻 forceHeaded 还是旧值；接口成功才放行切换 */
+async function onToggleForceHeaded() {
+  browserDebugSaving.value = true
+  try {
+    await configApi.putBrowserDebug(!forceHeaded.value)
+    ElMessage.success(t('systemConfig.saveSuccess'))
+    return true
+  } catch {
+    // 错误消息已由 http 拦截器统一提示
+    return false
+  } finally {
+    browserDebugSaving.value = false
   }
 }
 
@@ -2685,6 +2739,7 @@ onMounted(() => {
   loadPrinterParams()
   loadProxyBase()
   loadWebAccess()
+  loadBrowserDebug()
 
   scrollRoot = pageRef.value?.closest('.main-content') || null
   ;(scrollRoot || window).addEventListener('scroll', syncActiveSection, { passive: true })

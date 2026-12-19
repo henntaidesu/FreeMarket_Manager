@@ -23,6 +23,9 @@ export const configApi = {
   // payload: { public_base, base_path }。base_path 省略则不动已存的挂载子路径。
   putProxyPublicBase: (payload) =>
     http.put('/use_web/system/proxy-public-base', payload),
+  // 强制有头调试：{ force_headed }，改后新启动的自动化浏览器立即生效
+  getBrowserDebug: () => http.get('/use_web/system/browser-debug'),
+  putBrowserDebug: (forceHeaded) => http.put('/use_web/system/browser-debug', { force_headed: forceHeaded }),
   // 网页访问方式：{ mode: 'nginx' | 'direct', hosts, running_https, pending_restart, cert_* }
   // PUT { mode, hosts, restart }：direct 时顺带生成自签证书；restart=true 则保存后通过 restart.bat 重启
   getWebAccess: () => http.get('/use_web/system/web-access'),
